@@ -356,184 +356,122 @@
         let canDrive = false;
         let raceStartTime = 0;
         let animationFrameId = null;
+        let lastFrameTime = 0;
         let lastSyncTime = 0;
         let isSyncInFlight = false;
         let lastHudSignature = '';
-        let lastFireTime = 0;
-
-        const inputState = { up: false, down: false, left: false, right: false };
-
-        const canvas = document.getElementById('gameCanvas');
-        const ctx = canvas.getContext('2d', { alpha: false });
-        let asphaltPattern = null;
-
-        function createAsphaltPattern() {
-            const pCanvas = document.createElement('canvas');
-            pCanvas.width = 96;
-            pCanvas.height = 96;
-            const pCtx = pCanvas.getContext('2d');
-            pCtx.fillStyle = '#283141';
-            pCtx.fillRect(0, 0, 96, 96);
-
-            for (let i = 0; i < 160; i++) {
-                const x = Math.random() * 96;
-                const y = Math.random() * 96;
-                pCtx.fillStyle = Math.random() > 0.5 ? 'rgba(255,255,255,0.035)' : 'rgba(0,0,0,0.08)';
-                pCtx.fillRect(x, y, 2, 2);
-            }
-            asphaltPattern = ctx.createPattern(pCanvas, 'repeat');
-        }
 
         // ==========================================
-        // 3. הגדרת המסלול האולימפי והעולם
-        // ==========================================
-        const WORLD_WIDTH = 4400;
-        const WORLD_HEIGHT = 2800;
-        const OVAL_CENTER_X = WORLD_WIDTH / 2;
-        const OVAL_CENTER_Y = WORLD_HEIGHT / 2;
-        const OVAL_RX = 1720;
-        const OVAL_RY = 940;
-        const ROAD_WIDTH = 280;
-        const FENCE_MARGIN = 95;
-        const TOTAL_LAPS = 3;
-
-        const TRACK_WAYPOINTS = [];
-        const NUM_WAYPOINTS = 48;
-        for (let i = 0; i < NUM_WAYPOINTS; i++) {
-            const angle = (Math.PI / 2) - (i / NUM_WAYPOINTS) * Math.PI * 2;
-            TRACK_WAYPOINTS.push({
-                x: OVAL_CENTER_X + Math.cos(angle) * OVAL_RX,
-                y: OVAL_CENTER_Y + Math.sin(angle) * OVAL_RY
-            });
-        }
-
-        const SCENERY_TREES = [];
-        for (let i = 0; i < 42; i++) {
-            const ang = (i / 42) * Math.PI * 2;
-            const isInner = i % 2 === 0;
-            const rx = isInner ? OVAL_RX - 360 - (i % 3) * 140 : OVAL_RX + 270 + (i % 2) * 90;
-            const ry = isInner ? OVAL_RY - 330 - (i % 2) * 100 : OVAL_RY + 240 + (i % 2) * 70;
-            SCENERY_TREES.push({
-                x: OVAL_CENTER_X + Math.cos(ang) * rx,
-                y: OVAL_CENTER_Y + Math.sin(ang) * ry,
-                r: 28 + (i % 4) * 8
-            });
-        }
-
-        const localCar = {
-            x: TRACK_WAYPOINTS[0].x,
-            y: TRACK_WAYPOINTS[0].y,
-            angle: 0,
-            speed: 0,
-            lap: 1,
-            nextWaypoint: 1,
-            progress: 0,
-            finished: false,
-            finishTime: 0,
-            slowTimer: 0,
-            skidMarks: []
-        };
-
-        // ==========================================
-        // 4. ממשק משתמש וניהול חדרים (UI & Lobby)
+        // 3. עזרי ממשק משתמש (UI)
         // ==========================================
         function showToast(msg, icon = 'ℹ️') {
-            const el = document.getElementById('toastNotification');
+            const toast = document.getElementById('toastNotification');
             document.getElementById('toastMessage').textContent = msg;
             document.getElementById('toastIcon').textContent = icon;
-            el.classList.remove('hidden');
-            clearTimeout(el._hideTimeout);
-            el._hideTimeout = setTimeout(() => el.classList.add('hidden'), 3200);
+            toast.classList.remove('hidden');
+            clearTimeout(window._toastTimeout);
+            window._toastTimeout = setTimeout(() => {
+                toast.classList.add('hidden');
+            }, 3000);
         }
 
-        function showScreen(screenId) {
+        function switchScreen(screenId) {
             ['screenHome', 'screenLobby', 'screenGame', 'screenPodium'].forEach(id => {
                 document.getElementById(id).classList.add('hidden');
             });
             document.getElementById(screenId).classList.remove('hidden');
         }
 
-        function setupVehiclePicker() {
-            const container = document.getElementById('vehiclePicker');
-            container.innerHTML = '';
+        function escapeHtml(text) {
+            const div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+
+        function setupVehicleAndColorPickers() {
+            const vPicker = document.getElementById('vehiclePicker');
+            vPicker.innerHTML = '';
             VEHICLE_TYPES.forEach(v => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
                 const isSelected = v.id === selectedVehicle.id;
-                btn.className = `p-2.5 rounded-2xl border-2 text-center transition ${
+                btn.className = `p-2.5 rounded-2xl border text-center transition-all flex flex-col items-center justify-center ${
                     isSelected
-                        ? 'bg-cyan-500/20 border-cyan-400 text-white shadow-lg shadow-cyan-500/15'
-                        : 'bg-slate-800/70 border-slate-700 text-slate-300 hover:border-slate-500'
+                        ? 'bg-cyan-500/20 border-cyan-400 text-white shadow-lg shadow-cyan-500/15 scale-[1.02]'
+                        : 'bg-slate-800/80 border-slate-700 text-slate-400 hover:border-slate-500 hover:text-slate-200'
                 }`;
                 btn.innerHTML = `
-                    <div class="text-2xl mb-0.5">${v.icon}</div>
-                    <div class="text-xs font-black">${v.name}</div>
-                    <div class="text-[10px] text-slate-400">${v.desc}</div>
+                    <span class="text-2xl mb-0.5">${v.icon}</span>
+                    <span class="text-xs font-black leading-tight">${v.name}</span>
+                    <span class="text-[10px] opacity-75 mt-0.5">${v.desc}</span>
                 `;
                 btn.onclick = () => {
                     selectedVehicle = v;
-                    setupVehiclePicker();
+                    setupVehicleAndColorPickers();
                 };
-                container.appendChild(btn);
+                vPicker.appendChild(btn);
             });
-        }
 
-        function setupColorPicker() {
-            const container = document.getElementById('colorPicker');
-            container.innerHTML = '';
-            CAR_COLORS.forEach(c => {
+            const cPicker = document.getElementById('colorPicker');
+            cPicker.innerHTML = '';
+            CAR_COLORS.forEach(color => {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                const isSelected = c.id === selectedColor.id;
-                btn.className = `h-10 rounded-xl border-2 transition transform ${
-                    isSelected ? 'scale-110 border-white ring-2 ring-cyan-400' : 'border-transparent opacity-80 hover:opacity-100'
+                const isSelected = color.id === selectedColor.id;
+                btn.className = `h-10 rounded-xl flex items-center justify-center transition-transform transform hover:scale-105 ${
+                    isSelected ? 'ring-2 ring-cyan-400 ring-offset-2 ring-offset-slate-900 scale-105' : 'opacity-80 hover:opacity-100'
                 }`;
-                btn.style.backgroundColor = c.hex;
-                btn.title = c.name;
+                btn.style.backgroundColor = color.hex;
+                btn.title = color.name;
+                if (isSelected) {
+                    btn.innerHTML = `<span class="text-white font-black text-base drop-shadow">✓</span>`;
+                }
                 btn.onclick = () => {
-                    selectedColor = c;
-                    setupColorPicker();
+                    selectedColor = color;
+                    setupVehicleAndColorPickers();
                 };
-                container.appendChild(btn);
+                cPicker.appendChild(btn);
             });
         }
 
         function generateRoomCode() {
             const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
             let code = '';
-            for (let i = 0; i < 4; i++) code += chars[Math.floor(Math.random() * chars.length)];
+            for (let i = 0; i < 4; i++) {
+                code += chars.charAt(Math.floor(Math.random() * chars.length));
+            }
             return code;
         }
 
-        function getValidatedName() {
-            const raw = document.getElementById('playerNameInput').value.trim();
-            if (!raw) {
-                showToast('נא להזין שם נהג/ת לפני הכניסה!', '⚠️');
-                document.getElementById('playerNameInput').focus();
-                return null;
-            }
-            return raw;
-        }
-
+        // ==========================================
+        // 4. ניהול חדרים ולובי אונליין
+        // ==========================================
         async function createRoom() {
-            const name = getValidatedName();
-            if (!name) return;
-            playerName = name;
-            isHost = true;
+            const nameInput = document.getElementById('playerNameInput').value.trim();
+            playerName = nameInput || 'נהג/ת ' + Math.floor(Math.random() * 90 + 10);
             currentRoomCode = generateRoomCode();
+            isHost = true;
+
+            const playerData = {
+                uid: currentUser.uid,
+                name: playerName,
+                vehicleType: selectedVehicle.id,
+                colorId: selectedColor.id,
+                colorHex: selectedColor.hex,
+                colorDark: selectedColor.dark,
+                x: 2200,
+                y: 2350,
+                angle: 0,
+                lap: 1,
+                checkpoint: 0,
+                finished: false,
+                finishTime: 0,
+                slowedUntil: 0,
+                joinedAt: Date.now()
+            };
 
             if (isOfflineFallback) {
-                roomPlayers = {
-                    [currentUser.uid]: {
-                        uid: currentUser.uid,
-                        name: playerName,
-                        colorHex: selectedColor.hex,
-                        colorDark: selectedColor.dark,
-                        vehicleType: selectedVehicle.id,
-                        isHost: true,
-                        slotIndex: 0
-                    }
-                };
+                roomPlayers = { [currentUser.uid]: playerData };
                 enterLobby();
                 return;
             }
@@ -543,88 +481,70 @@
                     code: currentRoomCode,
                     hostUid: currentUser.uid,
                     status: 'lobby',
+                    raceNonce: 0,
                     createdAt: serverTimestamp()
                 });
-
-                await setDoc(getPlayerDocRef(currentRoomCode, currentUser.uid), {
-                    uid: currentUser.uid,
-                    name: playerName,
-                    colorHex: selectedColor.hex,
-                    colorDark: selectedColor.dark,
-                    vehicleType: selectedVehicle.id,
-                    isHost: true,
-                    slotIndex: 0,
-                    x: TRACK_WAYPOINTS[0].x,
-                    y: TRACK_WAYPOINTS[0].y,
-                    angle: 0,
-                    lap: 1,
-                    progress: 0,
-                    finished: false,
-                    finishTime: 0,
-                    slowTimer: 0
-                });
-
+                await setDoc(getPlayerDocRef(currentRoomCode, currentUser.uid), playerData);
                 enterLobby();
             } catch (err) {
-                console.error('Error creating room:', err);
+                console.error('Create room error:', err);
                 showToast('שגיאה ביצירת החדר, בדוק הרשאות Firebase', '⚠️');
             }
         }
 
         async function joinRoom() {
-            const name = getValidatedName();
-            if (!name) return;
             const code = document.getElementById('roomCodeInput').value.trim().toUpperCase();
-            if (code.length !== 4) {
-                showToast('נא להזין קוד חדר בן 4 תווים', '⚠️');
+            if (code.length < 4) {
+                showToast('אנא הזן קוד חדר בן 4 תווים', '🔑');
                 return;
             }
 
-            playerName = name;
-            isHost = false;
-            currentRoomCode = code;
+            const nameInput = document.getElementById('playerNameInput').value.trim();
+            playerName = nameInput || 'נהג/ת ' + Math.floor(Math.random() * 90 + 10);
 
             if (isOfflineFallback) {
-                showToast('מצב אימון מקומי פעיל – צור חדר חדש למשחק', 'ℹ️');
+                showToast('במצב מקומי ניתן רק ליצור חדר אימון', '⚠️');
                 return;
             }
 
             try {
                 const roomSnap = await getDoc(getRoomDocRef(code));
                 if (!roomSnap.exists()) {
-                    showToast('חדר לא נמצא! בדוק את הקוד ונסה שוב', '❌');
+                    showToast('חדר לא נמצא! בדוק את הקוד', '❌');
                     return;
                 }
 
-                await setDoc(getPlayerDocRef(code, currentUser.uid), {
+                currentRoomCode = code;
+                isHost = roomSnap.data().hostUid === currentUser.uid;
+
+                const playerData = {
                     uid: currentUser.uid,
                     name: playerName,
+                    vehicleType: selectedVehicle.id,
+                    colorId: selectedColor.id,
                     colorHex: selectedColor.hex,
                     colorDark: selectedColor.dark,
-                    vehicleType: selectedVehicle.id,
-                    isHost: false,
-                    slotIndex: Math.floor(Math.random() * 6) + 1,
-                    x: TRACK_WAYPOINTS[0].x,
-                    y: TRACK_WAYPOINTS[0].y,
+                    x: 2200,
+                    y: 2350,
                     angle: 0,
                     lap: 1,
-                    progress: 0,
+                    checkpoint: 0,
                     finished: false,
                     finishTime: 0,
-                    slowTimer: 0
-                });
+                    slowedUntil: 0,
+                    joinedAt: Date.now()
+                };
 
+                await setDoc(getPlayerDocRef(currentRoomCode, currentUser.uid), playerData);
                 enterLobby();
             } catch (err) {
-                console.error('Error joining room:', err);
+                console.error('Join room error:', err);
                 showToast('שגיאה בהצטרפות לחדר', '⚠️');
             }
         }
 
         function enterLobby() {
-            showScreen('screenLobby');
             document.getElementById('displayRoomCode').textContent = currentRoomCode;
-
             if (isHost) {
                 document.getElementById('hostControls').classList.remove('hidden');
                 document.getElementById('guestWaitingMsg').classList.add('hidden');
@@ -633,52 +553,56 @@
                 document.getElementById('guestWaitingMsg').classList.remove('hidden');
             }
 
-            if (isOfflineFallback) {
-                renderLobbyPlayers();
-                return;
-            }
+            switchScreen('screenLobby');
+            renderLobbyPlayers();
 
-            if (roomUnsubscribe) roomUnsubscribe();
-            if (playersUnsubscribe) playersUnsubscribe();
+            if (!isOfflineFallback) {
+                if (roomUnsubscribe) roomUnsubscribe();
+                if (playersUnsubscribe) playersUnsubscribe();
 
-            roomUnsubscribe = onSnapshot(getRoomDocRef(currentRoomCode), (snap) => {
-                if (!snap.exists()) return;
-                const data = snap.data();
-                if (data.status === 'racing' && !isRacing) {
-                    startRaceSequence();
-                } else if (data.status === 'lobby' && !isRacing) {
-                    showScreen('screenLobby');
-                }
-            });
-
-            playersUnsubscribe = onSnapshot(getPlayersCollectionRef(currentRoomCode), (snapshot) => {
-                roomPlayers = {};
-                let idx = 0;
-                snapshot.forEach(docSnap => {
-                    const pData = docSnap.data();
-                    pData.slotIndex = idx++;
-                    roomPlayers[pData.uid] = pData;
+                roomUnsubscribe = onSnapshot(getRoomDocRef(currentRoomCode), (docSnap) => {
+                    if (!docSnap.exists()) return;
+                    const data = docSnap.data();
+                    if (data.status === 'racing' && !isRacing) {
+                        startRaceSequence();
+                    } else if (data.status === 'lobby' && isRacing) {
+                        isRacing = false;
+                        canDrive = false;
+                        switchScreen('screenLobby');
+                    }
                 });
-                renderLobbyPlayers();
-                checkRaceCompletion();
-            });
+
+                playersUnsubscribe = onSnapshot(getPlayersCollectionRef(currentRoomCode), (snapshot) => {
+                    const updated = {};
+                    snapshot.forEach(pDoc => {
+                        updated[pDoc.id] = pDoc.data();
+                    });
+                    roomPlayers = updated;
+                    renderLobbyPlayers();
+                    if (isRacing) {
+                        checkRaceCompletion();
+                    }
+                });
+            }
         }
 
         function renderLobbyPlayers() {
             const listEl = document.getElementById('lobbyPlayersList');
-            const players = Object.values(roomPlayers);
-            document.getElementById('playerCountBadge').textContent = players.length;
+            const playersArr = Object.values(roomPlayers).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+            document.getElementById('playerCountBadge').textContent = playersArr.length;
 
-            listEl.innerHTML = players.map(p => {
+            listEl.innerHTML = playersArr.map(p => {
                 const vObj = VEHICLE_TYPES.find(v => v.id === p.vehicleType) || VEHICLE_TYPES[0];
+                const isMe = p.uid === currentUser.uid;
                 return `
-                    <div class="flex items-center justify-between bg-slate-800/80 px-4 py-2.5 rounded-2xl border border-slate-700">
+                    <div class="flex items-center justify-between bg-slate-800/90 px-4 py-2.5 rounded-2xl border ${isMe ? 'border-cyan-500/60' : 'border-slate-700'}">
                         <div class="flex items-center gap-3">
                             <span class="w-4 h-4 rounded-full shadow" style="background:${p.colorHex}"></span>
-                            <span class="font-bold text-white">${escapeHtml(p.name)}</span>
-                            <span class="text-xs text-slate-400 bg-slate-900 px-2 py-0.5 rounded-lg">${vObj.icon} ${vObj.name}</span>
+                            <span class="font-bold text-white text-sm">${escapeHtml(p.name)} ${isMe ? '(אני)' : ''}</span>
                         </div>
-                        ${p.isHost ? '<span class="text-xs font-black text-amber-400">👑 מארח</span>' : '<span class="text-xs text-emerald-400 font-bold">מוכן</span>'}
+                        <span class="text-xs font-bold text-slate-300 bg-slate-900 px-2.5 py-1 rounded-xl border border-slate-700">
+                            ${vObj.icon} ${vObj.name}
+                        </span>
                     </div>
                 `;
             }).join('');
@@ -691,17 +615,32 @@
                 return;
             }
             try {
+                const playersArr = Object.values(roomPlayers).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+                for (let i = 0; i < playersArr.length; i++) {
+                    const p = playersArr[i];
+                    const spawn = getSpawnPosition(i);
+                    await updateDoc(getPlayerDocRef(currentRoomCode, p.uid), {
+                        x: spawn.x,
+                        y: spawn.y,
+                        angle: 0,
+                        lap: 1,
+                        checkpoint: 0,
+                        finished: false,
+                        finishTime: 0,
+                        slowedUntil: 0
+                    });
+                }
                 await updateDoc(getRoomDocRef(currentRoomCode), {
                     status: 'racing',
-                    startedAt: serverTimestamp()
+                    raceNonce: Date.now()
                 });
             } catch (err) {
-                console.error('Error starting race:', err);
-                showToast('שגיאה בהזנקת המירוץ', '⚠️');
+                console.error('Start race error:', err);
+                showToast('שגיאה בהתחלת המירוץ', '⚠️');
             }
         }
 
-        function leaveRoom() {
+        async function leaveRoom() {
             isRacing = false;
             canDrive = false;
             if (animationFrameId) cancelAnimationFrame(animationFrameId);
@@ -710,48 +649,114 @@
             if (missilesUnsubscribe) missilesUnsubscribe();
 
             if (!isOfflineFallback && currentRoomCode && currentUser) {
-                deleteDoc(getPlayerDocRef(currentRoomCode, currentUser.uid)).catch(() => {});
+                try {
+                    await deleteDoc(getPlayerDocRef(currentRoomCode, currentUser.uid));
+                } catch (e) {}
             }
             currentRoomCode = '';
             roomPlayers = {};
             remoteCarsVisual = {};
-            showScreen('screenHome');
+            activeMissiles = [];
+            switchScreen('screenHome');
         }
 
         // ==========================================
-        // 5. ספירת זינוק, פיזיקה וירי טילים
+        // 5. הגדרת המסלול האולימפי, פיזיקה וירי טילים
         // ==========================================
+        const WORLD_WIDTH = 4400;
+        const WORLD_HEIGHT = 2800;
+        const FENCE_MARGIN = 110;
+        const TOTAL_LAPS = 3;
+
+        const OVAL_CX = WORLD_WIDTH / 2;   // 2200
+        const OVAL_CY = WORLD_HEIGHT / 2;  // 1400
+        const OVAL_RX = 1650;
+        const OVAL_RY = 950;
+        const ROAD_WIDTH = 280;
+        const ROAD_HALF = ROAD_WIDTH / 2;
+
+        const TRACK_POINTS = [];
+        const NUM_TRACK_POINTS = 48;
+        for (let i = 0; i < NUM_TRACK_POINTS; i++) {
+            const theta = (Math.PI / 2) - (i / NUM_TRACK_POINTS) * Math.PI * 2;
+            TRACK_POINTS.push({
+                x: OVAL_CX + Math.cos(theta) * OVAL_RX,
+                y: OVAL_CY + Math.sin(theta) * OVAL_RY
+            });
+        }
+
+        function getSpawnPosition(index) {
+            const row = Math.floor(index / 2);
+            const side = index % 2 === 0 ? -1 : 1;
+            return {
+                x: OVAL_CX - 60 - row * 95,
+                y: OVAL_CY + OVAL_RY + side * 48
+            };
+        }
+
+        function isOnRoad(px, py) {
+            const dx = px - OVAL_CX;
+            const dy = py - OVAL_CY;
+            const norm = Math.sqrt((dx * dx) / (OVAL_RX * OVAL_RX) + (dy * dy) / (OVAL_RY * OVAL_RY));
+            const approxDist = Math.abs(norm - 1) * ((OVAL_RX + OVAL_RY) * 0.5);
+            return approxDist <= ROAD_HALF + 14;
+        }
+
+        let localCar = {
+            x: OVAL_CX,
+            y: OVAL_CY + OVAL_RY,
+            angle: 0,
+            speed: 0,
+            lap: 1,
+            checkpoint: 0,
+            finished: false,
+            finishTime: 0,
+            slowTimer: 0,
+            lastMissileTime: 0,
+            skidMarks: []
+        };
+
+        const inputState = {
+            up: false,
+            down: false,
+            left: false,
+            right: false
+        };
+
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const minimapCanvas = document.getElementById('minimapCanvas');
+        const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+
         function startRaceSequence() {
-            showScreen('screenGame');
-            resizeCanvas();
-
-            const myData = roomPlayers[currentUser.uid] || { slotIndex: 0 };
-            const slot = myData.slotIndex || 0;
-            const startWp = TRACK_WAYPOINTS[0];
-            const rowOffset = Math.floor(slot / 2) * 65;
-            const laneOffset = (slot % 2 === 0 ? -1 : 1) * 42;
-
-            localCar.x = startWp.x - 40 - rowOffset;
-            localCar.y = startWp.y + laneOffset;
-            localCar.angle = 0;
-            localCar.speed = 0;
-            localCar.lap = 1;
-            localCar.nextWaypoint = 1;
-            localCar.progress = 0;
-            localCar.finished = false;
-            localCar.finishTime = 0;
-            localCar.slowTimer = 0;
-            localCar.skidMarks = [];
-
-            activeMissiles = [];
+            isRacing = true;
+            canDrive = false;
             processedMissileHits.clear();
             explosions = [];
             particles = [];
             remoteCarsVisual = {};
             lastHudSignature = '';
 
-            isRacing = true;
-            canDrive = false;
+            const playersArr = Object.values(roomPlayers).sort((a, b) => (a.joinedAt || 0) - (b.joinedAt || 0));
+            const myIndex = Math.max(0, playersArr.findIndex(p => p.uid === currentUser.uid));
+            const spawn = getSpawnPosition(myIndex);
+
+            localCar = {
+                x: spawn.x,
+                y: spawn.y,
+                angle: 0,
+                speed: 0,
+                lap: 1,
+                checkpoint: 0,
+                finished: false,
+                finishTime: 0,
+                slowTimer: 0,
+                lastMissileTime: 0,
+                skidMarks: []
+            };
+
+            switchScreen('screenGame');
+            resizeCanvas();
 
             if (!isOfflineFallback && currentRoomCode) {
                 if (missilesUnsubscribe) missilesUnsubscribe();
@@ -765,7 +770,8 @@
             }
 
             if (animationFrameId) cancelAnimationFrame(animationFrameId);
-            gameLoop();
+            lastFrameTime = performance.now();
+            gameLoop(lastFrameTime);
 
             const overlay = document.getElementById('countdownOverlay');
             const textEl = document.getElementById('countdownText');
@@ -773,18 +779,15 @@
 
             let count = 3;
             textEl.textContent = count;
-            textEl.className = 'text-8xl sm:text-9xl font-black text-rose-500 drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]';
+            textEl.style.color = '#fbbf24';
 
             const timer = setInterval(() => {
                 count--;
                 if (count > 0) {
                     textEl.textContent = count;
-                    textEl.className = count === 2
-                        ? 'text-8xl sm:text-9xl font-black text-amber-400 drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]'
-                        : 'text-8xl sm:text-9xl font-black text-yellow-300 drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]';
                 } else if (count === 0) {
-                    textEl.textContent = 'צא! 🚀';
-                    textEl.className = 'text-7xl sm:text-8xl font-black text-emerald-400 drop-shadow-[0_10px_20px_rgba(0,0,0,0.8)]';
+                    textEl.textContent = 'סע! 🚀';
+                    textEl.style.color = '#34d399';
                     canDrive = true;
                     raceStartTime = Date.now();
                 } else {
@@ -794,25 +797,17 @@
             }, 850);
         }
 
-        function isOnRoad(x, y) {
-            const dx = (x - OVAL_CENTER_X) / OVAL_RX;
-            const dy = (y - OVAL_CENTER_Y) / OVAL_RY;
-            const normDist = Math.sqrt(dx * dx + dy * dy);
-            const approxDistFromCenterline = Math.abs(normDist - 1) * ((OVAL_RX + OVAL_RY) * 0.5);
-            return approxDistFromCenterline <= (ROAD_WIDTH * 0.52);
-        }
-
         function fireMissile() {
-            if (!isRacing || !canDrive) return;
+            if (!isRacing || !canDrive || localCar.finished) return;
             const now = Date.now();
-            if (now - lastFireTime < 1400) return;
-            lastFireTime = now;
+            if (now - localCar.lastMissileTime < 1400) return;
+            localCar.lastMissileTime = now;
 
             const missileData = {
                 ownerUid: currentUser.uid,
                 ownerName: playerName,
-                startX: localCar.x + Math.cos(localCar.angle) * 34,
-                startY: localCar.y + Math.sin(localCar.angle) * 34,
+                x: localCar.x + Math.cos(localCar.angle) * 42,
+                y: localCar.y + Math.sin(localCar.angle) * 42,
                 angle: localCar.angle,
                 speed: 22,
                 createdAt: now
@@ -825,11 +820,11 @@
             }
         }
 
-        function updatePhysics() {
-            if (screenShake > 0) screenShake *= 0.85;
+        function updatePhysics(dt = 1) {
+            if (screenShake > 0) screenShake *= Math.pow(0.85, dt);
 
             if (localCar.slowTimer > 0) {
-                localCar.slowTimer--;
+                localCar.slowTimer = Math.max(0, localCar.slowTimer - dt);
             }
 
             if (canDrive) {
@@ -841,23 +836,23 @@
                 }
 
                 if (inputState.up) {
-                    localCar.speed += vSpec.accel;
+                    localCar.speed += vSpec.accel * dt;
                 } else if (inputState.down) {
-                    localCar.speed -= vSpec.accel * 1.2;
+                    localCar.speed -= vSpec.accel * 1.2 * dt;
                 } else {
-                    localCar.speed *= 0.96;
+                    localCar.speed *= Math.pow(0.96, dt);
                 }
 
                 localCar.speed = Math.max(-topSpeed * 0.45, Math.min(topSpeed, localCar.speed));
 
                 if (Math.abs(localCar.speed) > 0.25) {
                     const dir = localCar.speed >= 0 ? 1 : -1;
-                    if (inputState.left) localCar.angle -= vSpec.turnSpeed * dir;
-                    if (inputState.right) localCar.angle += vSpec.turnSpeed * dir;
+                    if (inputState.left) localCar.angle -= vSpec.turnSpeed * dir * dt;
+                    if (inputState.right) localCar.angle += vSpec.turnSpeed * dir * dt;
                 }
 
-                localCar.x += Math.cos(localCar.angle) * localCar.speed;
-                localCar.y += Math.sin(localCar.angle) * localCar.speed;
+                localCar.x += Math.cos(localCar.angle) * localCar.speed * dt;
+                localCar.y += Math.sin(localCar.angle) * localCar.speed * dt;
 
                 // גדר בטיחות היקפית
                 const minX = FENCE_MARGIN + 28;
@@ -877,10 +872,10 @@
                         y: localCar.y - Math.sin(localCar.angle) * 18,
                         color: onRoad ? 'rgba(15, 23, 42, 0.32)' : 'rgba(20, 83, 45, 0.38)'
                     });
-                    if (localCar.skidMarks.length > 75) localCar.skidMarks.shift();
+                    if (localCar.skidMarks.length > 55) localCar.skidMarks.shift();
                 }
 
-                if (Math.abs(localCar.speed) > 4 && Math.random() < 0.35) {
+                if (Math.abs(localCar.speed) > 4 && Math.random() < 0.25 * dt && particles.length < 40) {
                     particles.push({
                         x: localCar.x - Math.cos(localCar.angle) * 26,
                         y: localCar.y - Math.sin(localCar.angle) * 26,
@@ -898,77 +893,119 @@
             // עדכון חלקיקים ופיצוצים
             for (let i = particles.length - 1; i >= 0; i--) {
                 const pt = particles[i];
-                pt.x += pt.vx;
-                pt.y += pt.vy;
-                pt.alpha -= 0.025;
-                pt.size += 0.15;
+                pt.x += pt.vx * dt;
+                pt.y += pt.vy * dt;
+                pt.alpha -= 0.025 * dt;
+                pt.size += 0.15 * dt;
                 if (pt.alpha <= 0) particles.splice(i, 1);
             }
 
             for (let i = explosions.length - 1; i >= 0; i--) {
-                explosions[i].life--;
+                explosions[i].life -= dt;
                 if (explosions[i].life <= 0) explosions.splice(i, 1);
             }
 
             // בדיקת פגיעת טילים ברכב המקומי
             const now = Date.now();
-            activeMissiles.forEach(m => {
-                if (processedMissileHits.has(m.id)) return;
-                const elapsedFrames = (now - m.createdAt) / (1000 / 60);
-                if (elapsedFrames > 140) {
-                    processedMissileHits.add(m.id);
-                    return;
-                }
-                const mx = m.startX + Math.cos(m.angle) * (m.speed * elapsedFrames);
-                const my = m.startY + Math.sin(m.angle) * (m.speed * elapsedFrames);
+            for (const m of activeMissiles) {
+                const ageFrames = (now - (m.createdAt || now)) / 16.67;
+                if (ageFrames > 140) continue;
 
-                if (m.ownerUid !== currentUser.uid) {
+                const mx = m.x + Math.cos(m.angle) * m.speed * ageFrames;
+                const my = m.y + Math.sin(m.angle) * m.speed * ageFrames;
+
+                if (m.ownerUid !== currentUser.uid && !processedMissileHits.has(m.id)) {
                     const dist = Math.hypot(mx - localCar.x, my - localCar.y);
-                    if (dist < 40) {
+                    if (dist < 44) {
                         processedMissileHits.add(m.id);
                         localCar.slowTimer = 110;
                         localCar.speed *= 0.35;
-                        screenShake = 14;
-                        explosions.push({ x: localCar.x, y: localCar.y, life: 24, maxLife: 24 });
-                        showToast(`💥 נפגעת מטיל של ${m.ownerName || 'יריב'}! האטה זמנית`, '🚀');
+                        screenShake = 16;
+                        spawnExplosion(localCar.x, localCar.y);
+                        showToast(`⚡ נפגעת מטיל של ${m.ownerName || 'יריב'}! האטת לרגע`, '🚀');
+                        if (!isOfflineFallback && m.id) {
+                            deleteDoc(doc(db, 'rooms', currentRoomCode, 'missiles', m.id)).catch(() => {});
+                        }
                     }
                 }
-            });
+            }
+        }
+
+        function spawnExplosion(x, y) {
+            explosions.push({ x, y, life: 22, maxLife: 22 });
+            for (let i = 0; i < 14; i++) {
+                const ang = (Math.PI * 2 * i) / 14;
+                const spd = 2 + Math.random() * 5;
+                particles.push({
+                    x, y,
+                    vx: Math.cos(ang) * spd,
+                    vy: Math.sin(ang) * spd,
+                    size: 5 + Math.random() * 5,
+                    alpha: 1,
+                    color: i % 2 === 0 ? '#f97316' : '#38bdf8'
+                });
+            }
         }
 
         function updateLapAndCheckpoints() {
             if (localCar.finished) return;
 
-            const targetWp = TRACK_WAYPOINTS[localCar.nextWaypoint];
-            const dist = Math.hypot(localCar.x - targetWp.x, localCar.y - targetWp.y);
-
-            if (dist < 260) {
-                localCar.nextWaypoint = (localCar.nextWaypoint + 1) % NUM_WAYPOINTS;
-                if (localCar.nextWaypoint === 1) {
-                    if (localCar.lap < TOTAL_LAPS) {
-                        localCar.lap++;
-                        showToast(`הקפה ${localCar.lap} מתוך ${TOTAL_LAPS}!`, '🏁');
-                    } else {
-                        localCar.finished = true;
-                        localCar.finishTime = Date.now() - raceStartTime;
-                        showToast('🏆 סיימת את המירוץ!', '🎉');
-                        syncLocalCarToServer(true);
-                        checkRaceCompletion();
-                    }
+            let closestIdx = 0;
+            let minDist = Infinity;
+            for (let i = 0; i < TRACK_POINTS.length; i++) {
+                const d = Math.hypot(localCar.x - TRACK_POINTS[i].x, localCar.y - TRACK_POINTS[i].y);
+                if (d < minDist) {
+                    minDist = d;
+                    closestIdx = i;
                 }
             }
 
-            const prevWpIdx = (localCar.nextWaypoint - 1 + NUM_WAYPOINTS) % NUM_WAYPOINTS;
-            const prevWp = TRACK_WAYPOINTS[prevWpIdx];
-            const segLen = Math.hypot(targetWp.x - prevWp.x, targetWp.y - prevWp.y) || 1;
-            const subProgress = Math.max(0, Math.min(1, 1 - (dist / segLen)));
-            localCar.progress = (localCar.lap - 1) * NUM_WAYPOINTS + prevWpIdx + subProgress;
+            const diff = closestIdx - localCar.checkpoint;
+            if (diff > 0 && diff < 12) {
+                localCar.checkpoint = closestIdx;
+            } else if (localCar.checkpoint > NUM_TRACK_POINTS - 8 && closestIdx < 6) {
+                localCar.lap++;
+                localCar.checkpoint = closestIdx;
+
+                if (localCar.lap > TOTAL_LAPS) {
+                    localCar.lap = TOTAL_LAPS;
+                    localCar.finished = true;
+                    localCar.finishTime = Date.now() - raceStartTime;
+                    showToast('🏁 חצית את קו הסיום! כל הכבוד!', '🏆');
+                    syncLocalCarToServer(true);
+                    if (isOfflineFallback) {
+                        roomPlayers[currentUser.uid] = {
+                            ...roomPlayers[currentUser.uid],
+                            lap: localCar.lap,
+                            checkpoint: localCar.checkpoint,
+                            finished: true,
+                            finishTime: localCar.finishTime
+                        };
+                        checkRaceCompletion();
+                    }
+                } else {
+                    showToast(`הקפה ${localCar.lap} מתוך ${TOTAL_LAPS}!`, '🔥');
+                }
+            }
         }
 
         function syncLocalCarToServer(force = false) {
-            if (isOfflineFallback || !currentRoomCode || !currentUser) return;
+            if (isOfflineFallback) {
+                if (roomPlayers[currentUser.uid]) {
+                    roomPlayers[currentUser.uid].x = localCar.x;
+                    roomPlayers[currentUser.uid].y = localCar.y;
+                    roomPlayers[currentUser.uid].angle = localCar.angle;
+                    roomPlayers[currentUser.uid].lap = localCar.lap;
+                    roomPlayers[currentUser.uid].checkpoint = localCar.checkpoint;
+                    roomPlayers[currentUser.uid].finished = localCar.finished;
+                    roomPlayers[currentUser.uid].finishTime = localCar.finishTime;
+                    roomPlayers[currentUser.uid].slowedUntil = localCar.slowTimer > 0 ? Date.now() + 500 : 0;
+                }
+                return;
+            }
+
             const now = Date.now();
-            if (!force && (isSyncInFlight || now - lastSyncTime < 200)) return;
+            if (!force && (isSyncInFlight || now - lastSyncTime < 180)) return;
             lastSyncTime = now;
             isSyncInFlight = true;
 
@@ -977,51 +1014,247 @@
                 y: Math.round(localCar.y),
                 angle: Number(localCar.angle.toFixed(3)),
                 lap: localCar.lap,
-                progress: Number(localCar.progress.toFixed(2)),
+                checkpoint: localCar.checkpoint,
                 finished: localCar.finished,
                 finishTime: localCar.finishTime,
-                slowTimer: localCar.slowTimer
+                slowedUntil: localCar.slowTimer > 0 ? now + 400 : 0
             }).catch(() => {}).finally(() => {
                 isSyncInFlight = false;
             });
         }
 
         function checkRaceCompletion() {
-            if (!isRacing) return;
-            const players = Object.values(roomPlayers);
-            if (players.length === 0) {
-                if (localCar.finished) showPodiumScreen();
-                return;
-            }
-            const allFinished = players.every(p => p.uid === currentUser.uid ? localCar.finished : p.finished);
-            if (allFinished) {
-                setTimeout(() => {
-                    if (isRacing) showPodiumScreen();
-                }, 1200);
+            const allPlayers = Object.values(roomPlayers);
+            if (allPlayers.length === 0) return;
+            const everyoneFinished = allPlayers.every(p => p.finished);
+            if (everyoneFinished && isRacing) {
+                isRacing = false;
+                canDrive = false;
+                if (animationFrameId) cancelAnimationFrame(animationFrameId);
+                showPodiumScreen();
             }
         }
 
         // ==========================================
-        // 6. ציור המסלול, הרכבים והמצלמה (חד ומהיר!)
+        // 6. ציור המסלול, הרכבים והמצלמה (אופטימיזציית אריחים מהירה ל-Chrome)
         // ==========================================
-        let staticWorldCanvas = null;
-        let staticWorldCtx = null;
-        const CACHE_SCALE = 0.85;
+        let asphaltPattern = null;
+
+        function createAsphaltPattern() {
+            const pCanvas = document.createElement('canvas');
+            pCanvas.width = 128;
+            pCanvas.height = 128;
+            const pCtx = pCanvas.getContext('2d');
+            pCtx.fillStyle = '#1e293b';
+            pCtx.fillRect(0, 0, 128, 128);
+            for (let i = 0; i < 420; i++) {
+                const x = Math.random() * 128;
+                const y = Math.random() * 128;
+                pCtx.fillStyle = i % 3 === 0 ? 'rgba(255,255,255,0.045)' : 'rgba(2, 6, 23, 0.16)';
+                pCtx.fillRect(x, y, 2, 2);
+            }
+            asphaltPattern = pCtx.createPattern(pCanvas, 'repeat');
+        }
+
+        function drawModernArenaBackgroundOn(targetCtx) {
+            const grad = targetCtx.createRadialGradient(OVAL_CX, OVAL_CY, 180, OVAL_CX, OVAL_CY, 2500);
+            grad.addColorStop(0, '#14532d');
+            grad.addColorStop(0.55, '#064e3b');
+            grad.addColorStop(1, '#022c22');
+            targetCtx.fillStyle = grad;
+            targetCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+
+            // פסי כיסוח אלגנטיים כמו באצטדיון מקצועי
+            targetCtx.fillStyle = 'rgba(255, 255, 255, 0.038)';
+            for (let x = 0; x < WORLD_WIDTH; x += 200) {
+                targetCtx.fillRect(x, 0, 100, WORLD_HEIGHT);
+            }
+
+            // תאורת זרקורים בפינות האצטדיון
+            const corners = [
+                [260, 260], [WORLD_WIDTH - 260, 260],
+                [260, WORLD_HEIGHT - 260], [WORLD_WIDTH - 260, WORLD_HEIGHT - 260]
+            ];
+            for (const [cx, cy] of corners) {
+                const spot = targetCtx.createRadialGradient(cx, cy, 10, cx, cy, 650);
+                spot.addColorStop(0, 'rgba(56, 189, 248, 0.18)');
+                spot.addColorStop(1, 'rgba(56, 189, 248, 0)');
+                targetCtx.fillStyle = spot;
+                targetCtx.fillRect(cx - 650, cy - 650, 1300, 1300);
+            }
+
+            // מתחם VIP ולוגו אליפות במרכז האליפסה
+            targetCtx.save();
+            targetCtx.translate(OVAL_CX, OVAL_CY);
+
+            targetCtx.fillStyle = 'rgba(15, 23, 42, 0.45)';
+            targetCtx.beginPath();
+            targetCtx.ellipse(0, 0, 760, 340, 0, 0, Math.PI * 2);
+            targetCtx.fill();
+
+            targetCtx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+            targetCtx.lineWidth = 6;
+            targetCtx.beginPath();
+            targetCtx.ellipse(0, 0, 760, 340, 0, 0, Math.PI * 2);
+            targetCtx.stroke();
+
+            targetCtx.strokeStyle = 'rgba(251, 191, 36, 0.25)';
+            targetCtx.lineWidth = 3;
+            targetCtx.beginPath();
+            targetCtx.ellipse(0, 0, 730, 315, 0, 0, Math.PI * 2);
+            targetCtx.stroke();
+
+            targetCtx.fillStyle = 'rgba(255, 255, 255, 0.16)';
+            targetCtx.font = '900 82px Rubik, sans-serif';
+            targetCtx.textAlign = 'center';
+            targetCtx.textBaseline = 'middle';
+            targetCtx.fillText('FAMILY GRAND PRIX', 0, -20);
+
+            targetCtx.fillStyle = 'rgba(56, 189, 248, 0.45)';
+            targetCtx.font = '700 32px Rubik, sans-serif';
+            targetCtx.fillText('★ OLYMPIC ARENA ★', 0, 48);
+            targetCtx.restore();
+        }
+
+        function drawStadiumFenceOn(targetCtx) {
+            const x = FENCE_MARGIN;
+            const y = FENCE_MARGIN;
+            const w = WORLD_WIDTH - FENCE_MARGIN * 2;
+            const h = WORLD_HEIGHT - FENCE_MARGIN * 2;
+
+            targetCtx.save();
+            targetCtx.lineWidth = 22;
+            targetCtx.strokeStyle = '#334155';
+            targetCtx.strokeRect(x, y, w, h);
+
+            targetCtx.lineWidth = 10;
+            targetCtx.setLineDash([45, 45]);
+            targetCtx.strokeStyle = '#ef4444';
+            targetCtx.strokeRect(x, y, w, h);
+
+            targetCtx.lineDashOffset = 45;
+            targetCtx.strokeStyle = '#f8fafc';
+            targetCtx.strokeRect(x, y, w, h);
+            targetCtx.restore();
+        }
+
+        function drawTrackOn(targetCtx) {
+            targetCtx.save();
+
+            // הצללת עומק סביב המסלול
+            targetCtx.beginPath();
+            targetCtx.ellipse(OVAL_CX, OVAL_CY + 14, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            targetCtx.lineWidth = ROAD_WIDTH + 48;
+            targetCtx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+            targetCtx.stroke();
+
+            // שוליים חיצוניים ופנימיים (אדום-לבן)
+            targetCtx.beginPath();
+            targetCtx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            targetCtx.lineWidth = ROAD_WIDTH + 30;
+            targetCtx.strokeStyle = '#f8fafc';
+            targetCtx.stroke();
+
+            targetCtx.setLineDash([42, 42]);
+            targetCtx.strokeStyle = '#ef4444';
+            targetCtx.stroke();
+            targetCtx.setLineDash([]);
+
+            // אספלט המסלול
+            targetCtx.beginPath();
+            targetCtx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            targetCtx.lineWidth = ROAD_WIDTH;
+            targetCtx.strokeStyle = asphaltPattern || '#1e293b';
+            targetCtx.stroke();
+
+            // קו הפרדה מקווקו במרכז הכביש
+            targetCtx.beginPath();
+            targetCtx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            targetCtx.lineWidth = 5;
+            targetCtx.setLineDash([36, 36]);
+            targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
+            targetCtx.stroke();
+            targetCtx.setLineDash([]);
+
+            // קו זינוק / סיום משובץ (בתחתית האליפסה)
+            const startX = OVAL_CX;
+            const startY = OVAL_CY + OVAL_RY;
+            const sqSize = 20;
+            const cols = 3;
+            const rows = Math.floor(ROAD_WIDTH / sqSize);
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    targetCtx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
+                    targetCtx.fillRect(
+                        startX - (cols * sqSize) / 2 + c * sqSize,
+                        startY - ROAD_HALF + r * sqSize,
+                        sqSize,
+                        sqSize
+                    );
+                }
+            }
+
+            targetCtx.restore();
+        }
+
+        function drawTreesOn(targetCtx) {
+            const treeSpots = [
+                [380, 380], [4020, 380], [380, 2420], [4020, 2420],
+                [2200, 240], [2200, 2560], [250, 1400], [4150, 1400],
+                [1550, 1400], [2850, 1400]
+            ];
+            for (const [tx, ty] of treeSpots) {
+                targetCtx.fillStyle = 'rgba(0, 0, 0, 0.35)';
+                targetCtx.beginPath();
+                targetCtx.arc(tx + 8, ty + 10, 44, 0, Math.PI * 2);
+                targetCtx.fill();
+
+                targetCtx.fillStyle = '#065f46';
+                targetCtx.beginPath();
+                targetCtx.arc(tx, ty, 44, 0, Math.PI * 2);
+                targetCtx.fill();
+
+                targetCtx.fillStyle = '#10b981';
+                targetCtx.beginPath();
+                targetCtx.arc(tx - 8, ty - 8, 28, 0, Math.PI * 2);
+                targetCtx.fill();
+            }
+        }
+
+        const TILE_SIZE = 1100;
+        const TILE_COLS = Math.ceil(WORLD_WIDTH / TILE_SIZE);
+        const TILE_ROWS = Math.ceil(WORLD_HEIGHT / TILE_SIZE);
+        let worldTiles = [];
 
         function buildStaticWorldCache() {
             if (!asphaltPattern) createAsphaltPattern();
-            staticWorldCanvas = document.createElement('canvas');
-            staticWorldCanvas.width = Math.round(WORLD_WIDTH * CACHE_SCALE);
-            staticWorldCanvas.height = Math.round(WORLD_HEIGHT * CACHE_SCALE);
-            staticWorldCtx = staticWorldCanvas.getContext('2d', { alpha: false });
-            staticWorldCtx.imageSmoothingEnabled = true;
-            staticWorldCtx.imageSmoothingQuality = 'high';
-            staticWorldCtx.scale(CACHE_SCALE, CACHE_SCALE);
+            const fullCanvas = document.createElement('canvas');
+            fullCanvas.width = WORLD_WIDTH;
+            fullCanvas.height = WORLD_HEIGHT;
+            const fullCtx = fullCanvas.getContext('2d', { alpha: false });
 
-            drawModernArenaBackgroundOn(staticWorldCtx);
-            drawStadiumFenceOn(staticWorldCtx);
-            drawTrackOn(staticWorldCtx);
-            drawTreesOn(staticWorldCtx);
+            drawModernArenaBackgroundOn(fullCtx);
+            drawStadiumFenceOn(fullCtx);
+            drawTrackOn(fullCtx);
+            drawTreesOn(fullCtx);
+
+            worldTiles = [];
+            for (let r = 0; r < TILE_ROWS; r++) {
+                worldTiles[r] = [];
+                for (let c = 0; c < TILE_COLS; c++) {
+                    const tx = c * TILE_SIZE;
+                    const ty = r * TILE_SIZE;
+                    const tw = Math.min(TILE_SIZE, WORLD_WIDTH - tx);
+                    const th = Math.min(TILE_SIZE, WORLD_HEIGHT - ty);
+
+                    const tileCanvas = document.createElement('canvas');
+                    tileCanvas.width = tw;
+                    tileCanvas.height = th;
+                    const tCtx = tileCanvas.getContext('2d', { alpha: false });
+                    tCtx.drawImage(fullCanvas, tx, ty, tw, th, 0, 0, tw, th);
+                    worldTiles[r][c] = { canvas: tileCanvas, x: tx, y: ty, w: tw, h: th };
+                }
+            }
         }
 
         function resizeCanvas() {
@@ -1032,7 +1265,7 @@
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
             ctx.imageSmoothingEnabled = true;
             ctx.imageSmoothingQuality = 'high';
-            if (!staticWorldCanvas) buildStaticWorldCache();
+            if (worldTiles.length === 0) buildStaticWorldCache();
         }
         window.addEventListener('resize', resizeCanvas);
 
@@ -1054,57 +1287,67 @@
             ctx.scale(zoom, zoom);
             ctx.translate(-targetX, -targetY);
 
-            if (staticWorldCanvas) {
-                const sx = Math.max(0, Math.floor(targetX));
-                const sy = Math.max(0, Math.floor(targetY));
-                const sw = Math.min(WORLD_WIDTH - sx, Math.ceil(viewW) + 2);
-                const sh = Math.min(WORLD_HEIGHT - sy, Math.ceil(viewH) + 2);
-                ctx.drawImage(
-                    staticWorldCanvas,
-                    sx * CACHE_SCALE, sy * CACHE_SCALE, sw * CACHE_SCALE, sh * CACHE_SCALE,
-                    sx, sy, sw, sh
-                );
+            if (worldTiles.length > 0) {
+                const startCol = Math.max(0, Math.floor(targetX / TILE_SIZE));
+                const endCol = Math.min(TILE_COLS - 1, Math.floor((targetX + viewW) / TILE_SIZE));
+                const startRow = Math.max(0, Math.floor(targetY / TILE_SIZE));
+                const endRow = Math.min(TILE_ROWS - 1, Math.floor((targetY + viewH) / TILE_SIZE));
+
+                for (let r = startRow; r <= endRow; r++) {
+                    for (let c = startCol; c <= endCol; c++) {
+                        const tile = worldTiles[r][c];
+                        ctx.drawImage(tile.canvas, tile.x, tile.y);
+                    }
+                }
             }
 
             // שובלי צמיגים
-            for (const m of localCar.skidMarks) {
-                ctx.fillStyle = m.color;
-                ctx.beginPath();
-                ctx.arc(m.x, m.y, 6, 0, Math.PI * 2);
-                ctx.fill();
+            for (const mark of localCar.skidMarks) {
+                ctx.fillStyle = mark.color;
+                ctx.fillRect(mark.x - 4, mark.y - 4, 8, 8);
             }
 
             // חלקיקים
             for (const pt of particles) {
+                ctx.save();
                 ctx.globalAlpha = Math.max(0, pt.alpha);
                 ctx.fillStyle = pt.color;
                 ctx.beginPath();
                 ctx.arc(pt.x, pt.y, pt.size, 0, Math.PI * 2);
                 ctx.fill();
+                ctx.restore();
             }
-            ctx.globalAlpha = 1;
 
-            // רכבים מרוחקים עם החלקת תנועה
+            // ציור שחקנים מרוחקים (עם החלקת תנועה)
+            const now = Date.now();
             Object.values(roomPlayers).forEach(p => {
                 if (p.uid === currentUser.uid) return;
                 if (!remoteCarsVisual[p.uid]) {
                     remoteCarsVisual[p.uid] = { x: p.x, y: p.y, angle: p.angle };
-                } else {
-                    remoteCarsVisual[p.uid].x += (p.x - remoteCarsVisual[p.uid].x) * 0.22;
-                    remoteCarsVisual[p.uid].y += (p.y - remoteCarsVisual[p.uid].y) * 0.22;
-                    let diff = p.angle - remoteCarsVisual[p.uid].angle;
-                    while (diff < -Math.PI) diff += Math.PI * 2;
-                    while (diff > Math.PI) diff -= Math.PI * 2;
-                    remoteCarsVisual[p.uid].angle += diff * 0.22;
                 }
                 const vis = remoteCarsVisual[p.uid];
-                drawCar(vis.x, vis.y, vis.angle, p.colorHex, p.colorDark, p.name, p.vehicleType || 'sport', (p.slowTimer || 0) > 0);
+                vis.x += (p.x - vis.x) * 0.22;
+                vis.y += (p.y - vis.y) * 0.22;
+                vis.angle = p.angle;
+
+                const isSlowed = (p.slowedUntil || 0) > now;
+                drawCar(vis.x, vis.y, vis.angle, p.colorHex, p.colorDark, p.vehicleType, p.name, false, isSlowed);
             });
 
-            // הרכב המקומי
-            drawCar(localCar.x, localCar.y, localCar.angle, selectedColor.hex, selectedColor.dark, playerName, selectedVehicle.id, localCar.slowTimer > 0);
+            // ציור הרכב המקומי
+            drawCar(
+                localCar.x,
+                localCar.y,
+                localCar.angle,
+                selectedColor.hex,
+                selectedColor.dark,
+                selectedVehicle.id,
+                playerName,
+                true,
+                localCar.slowTimer > 0
+            );
 
-            // טילים ופיצוצים
+            // ציור טילים ופיצוצים
             drawMissilesAndExplosions();
 
             ctx.restore();
@@ -1113,417 +1356,222 @@
             updateHUD();
         }
 
-        function drawMinimap() {
-            const mmCanvas = document.getElementById('minimapCanvas');
-            if (!mmCanvas || mmCanvas.offsetParent === null) return;
-            const mCtx = mmCanvas.getContext('2d');
-            const mw = mmCanvas.width;
-            const mh = mmCanvas.height;
-            const scaleX = mw / WORLD_WIDTH;
-            const scaleY = mh / WORLD_HEIGHT;
+        function drawCar(x, y, angle, colorHex, colorDark, vehicleType, name, isMe, isSlowed) {
+            ctx.save();
+            ctx.translate(x, y);
 
-            mCtx.clearRect(0, 0, mw, mh);
-
-            mCtx.save();
-            mCtx.strokeStyle = 'rgba(148, 163, 184, 0.5)';
-            mCtx.lineWidth = 8;
-            mCtx.beginPath();
-            mCtx.ellipse(OVAL_CENTER_X * scaleX, OVAL_CENTER_Y * scaleY, OVAL_RX * scaleX, OVAL_RY * scaleY, 0, 0, Math.PI * 2);
-            mCtx.stroke();
-
-            Object.values(roomPlayers).forEach(p => {
-                const px = (p.uid === currentUser.uid ? localCar.x : (remoteCarsVisual[p.uid]?.x || p.x)) * scaleX;
-                const py = (p.uid === currentUser.uid ? localCar.y : (remoteCarsVisual[p.uid]?.y || p.y)) * scaleY;
-                mCtx.fillStyle = p.colorHex || '#38bdf8';
-                mCtx.beginPath();
-                mCtx.arc(px, py, p.uid === currentUser.uid ? 4.5 : 3.5, 0, Math.PI * 2);
-                mCtx.fill();
-                if (p.uid === currentUser.uid) {
-                    mCtx.strokeStyle = '#ffffff';
-                    mCtx.lineWidth = 1.5;
-                    mCtx.stroke();
-                }
-            });
-            mCtx.restore();
-        }
-
-        function drawModernArenaBackgroundOn(targetCtx) {
-            targetCtx.fillStyle = '#16a34a';
-            targetCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-
-            const stripeWidth = 180;
-            for (let gx = 0; gx < WORLD_WIDTH; gx += stripeWidth * 2) {
-                targetCtx.fillStyle = 'rgba(21, 128, 61, 0.35)';
-                targetCtx.fillRect(gx, 0, stripeWidth, WORLD_HEIGHT);
+            // הילת האטה כחולה בפגיעת טיל
+            if (isSlowed) {
+                ctx.save();
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 4;
+                ctx.setLineDash([8, 6]);
+                ctx.beginPath();
+                ctx.arc(0, 0, 42, 0, Math.PI * 2);
+                ctx.stroke();
+                ctx.restore();
             }
 
-            const centerGrad = targetCtx.createRadialGradient(
-                OVAL_CENTER_X, OVAL_CENTER_Y, 150,
-                OVAL_CENTER_X, OVAL_CENTER_Y, 2100
-            );
-            centerGrad.addColorStop(0, 'rgba(187, 247, 208, 0.25)');
-            centerGrad.addColorStop(0.6, 'rgba(34, 197, 94, 0.05)');
-            centerGrad.addColorStop(1, 'rgba(6, 78, 59, 0.45)');
-            targetCtx.fillStyle = centerGrad;
-            targetCtx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
+            ctx.save();
+            ctx.rotate(angle);
 
-            targetCtx.save();
-            targetCtx.beginPath();
-            targetCtx.ellipse(OVAL_CENTER_X, OVAL_CENTER_Y, 950, 420, 0, 0, Math.PI * 2);
-            targetCtx.fillStyle = 'rgba(15, 23, 42, 0.12)';
-            targetCtx.fill();
-            targetCtx.lineWidth = 6;
-            targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.25)';
-            targetCtx.stroke();
+            // צל מתחת לרכב
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+            ctx.beginPath();
+            ctx.roundRect(-26, -15, 56, 34, 8);
+            ctx.fill();
 
-            targetCtx.beginPath();
-            targetCtx.ellipse(OVAL_CENTER_X, OVAL_CENTER_Y, 620, 240, 0, 0, Math.PI * 2);
-            targetCtx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-            targetCtx.fill();
-            targetCtx.lineWidth = 3;
-            targetCtx.setLineDash([20, 15]);
-            targetCtx.strokeStyle = 'rgba(250, 204, 21, 0.45)';
-            targetCtx.stroke();
-            targetCtx.setLineDash([]);
+            // גלגלים
+            ctx.fillStyle = '#0f172a';
+            ctx.fillRect(-20, -19, 13, 5);
+            ctx.fillRect(10, -19, 13, 5);
+            ctx.fillRect(-20, 14, 13, 5);
+            ctx.fillRect(10, 14, 13, 5);
 
-            targetCtx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-            targetCtx.font = '900 76px Rubik, sans-serif';
-            targetCtx.textAlign = 'center';
-            targetCtx.textBaseline = 'middle';
-            targetCtx.fillText('FAMILY GRAND PRIX', OVAL_CENTER_X, OVAL_CENTER_Y - 22);
-            targetCtx.font = '700 34px Rubik, sans-serif';
-            targetCtx.fillStyle = 'rgba(254, 240, 138, 0.32)';
-            targetCtx.fillText('🏆 ARENA OLYMPIC TRACK 🏆', OVAL_CENTER_X, OVAL_CENTER_Y + 45);
-            targetCtx.restore();
-        }
+            if (vehicleType === 'formula') {
+                // פורמולה 1
+                ctx.fillStyle = colorHex;
+                ctx.beginPath();
+                ctx.moveTo(-26, -11);
+                ctx.lineTo(12, -8);
+                ctx.lineTo(30, -3);
+                ctx.lineTo(30, 3);
+                ctx.lineTo(12, 8);
+                ctx.lineTo(-26, 11);
+                ctx.closePath();
+                ctx.fill();
 
-        function drawStadiumFenceOn(targetCtx) {
-            const x = FENCE_MARGIN;
-            const y = FENCE_MARGIN;
-            const w = WORLD_WIDTH - FENCE_MARGIN * 2;
-            const h = WORLD_HEIGHT - FENCE_MARGIN * 2;
+                ctx.fillStyle = colorDark;
+                ctx.fillRect(-29, -15, 6, 30);
+                ctx.fillRect(25, -13, 5, 26);
 
-            targetCtx.save();
-            targetCtx.lineJoin = 'round';
+                ctx.fillStyle = '#0f172a';
+                ctx.beginPath();
+                ctx.arc(-2, 0, 6, 0, Math.PI * 2);
+                ctx.fill();
+            } else if (vehicleType === 'suv') {
+                // ג'יפ שטח
+                ctx.fillStyle = colorHex;
+                ctx.beginPath();
+                ctx.roundRect(-27, -16, 54, 32, 6);
+                ctx.fill();
 
-            targetCtx.strokeStyle = '#1e293b';
-            targetCtx.lineWidth = 24;
-            targetCtx.strokeRect(x, y, w, h);
+                ctx.fillStyle = colorDark;
+                ctx.beginPath();
+                ctx.roundRect(-20, -13, 32, 26, 4);
+                ctx.fill();
 
-            targetCtx.strokeStyle = '#ef4444';
-            targetCtx.lineWidth = 14;
-            targetCtx.strokeRect(x, y, w, h);
+                ctx.fillStyle = '#38bdf8';
+                ctx.fillRect(12, -12, 6, 24);
+            } else {
+                // ספורט GT
+                ctx.fillStyle = colorHex;
+                ctx.beginPath();
+                ctx.roundRect(-27, -15, 55, 30, 9);
+                ctx.fill();
 
-            targetCtx.strokeStyle = '#f8fafc';
-            targetCtx.lineWidth = 14;
-            targetCtx.setLineDash([45, 45]);
-            targetCtx.strokeRect(x, y, w, h);
-            targetCtx.setLineDash([]);
+                ctx.fillStyle = '#0f172a';
+                ctx.beginPath();
+                ctx.roundRect(-10, -11, 22, 22, 5);
+                ctx.fill();
 
-            targetCtx.fillStyle = '#0f172a';
-            const postStep = 220;
-            for (let px = x; px <= x + w; px += postStep) {
-                targetCtx.beginPath(); targetCtx.arc(px, y, 11, 0, Math.PI * 2); targetCtx.fill();
-                targetCtx.beginPath(); targetCtx.arc(px, y + h, 11, 0, Math.PI * 2); targetCtx.fill();
+                ctx.fillStyle = 'rgba(255,255,255,0.35)';
+                ctx.fillRect(-26, -2, 52, 4);
             }
-            for (let py = y; py <= y + h; py += postStep) {
-                targetCtx.beginPath(); targetCtx.arc(x, py, 11, 0, Math.PI * 2); targetCtx.fill();
-                targetCtx.beginPath(); targetCtx.arc(x + w, py, 11, 0, Math.PI * 2); targetCtx.fill();
-            }
-            targetCtx.restore();
-        }
 
-        function drawTrackOn(targetCtx) {
-            targetCtx.save();
-            targetCtx.lineJoin = 'round';
-            targetCtx.lineCap = 'round';
+            // פנסים קדמיים
+            ctx.fillStyle = '#fef08a';
+            ctx.fillRect(25, -11, 3, 5);
+            ctx.fillRect(25, 6, 3, 5);
 
-            targetCtx.beginPath();
-            targetCtx.moveTo(TRACK_WAYPOINTS[0].x, TRACK_WAYPOINTS[0].y);
-            for (let i = 1; i < TRACK_WAYPOINTS.length; i++) {
-                targetCtx.lineTo(TRACK_WAYPOINTS[i].x, TRACK_WAYPOINTS[i].y);
-            }
-            targetCtx.closePath();
+            ctx.restore();
 
-            targetCtx.strokeStyle = asphaltPattern || '#283141';
-            targetCtx.lineWidth = ROAD_WIDTH;
-            targetCtx.stroke();
+            // תג שם מעל הרכב
+            ctx.font = 'bold 16px Rubik, sans-serif';
+            ctx.textAlign = 'center';
+            const textW = ctx.measureText(name).width + 16;
+            ctx.fillStyle = isMe ? 'rgba(14, 165, 233, 0.92)' : 'rgba(15, 23, 42, 0.85)';
+            ctx.beginPath();
+            ctx.roundRect(-textW / 2, -46, textW, 22, 8);
+            ctx.fill();
 
-            targetCtx.strokeStyle = 'rgba(248, 250, 252, 0.25)';
-            targetCtx.lineWidth = ROAD_WIDTH - 24;
-            targetCtx.stroke();
-            targetCtx.strokeStyle = asphaltPattern || '#283141';
-            targetCtx.lineWidth = ROAD_WIDTH - 30;
-            targetCtx.stroke();
+            ctx.fillStyle = '#ffffff';
+            ctx.fillText(name, 0, -30);
 
-            targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.45)';
-            targetCtx.lineWidth = 5;
-            targetCtx.setLineDash([36, 36]);
-            targetCtx.stroke();
-            targetCtx.setLineDash([]);
-
-            const startWp = TRACK_WAYPOINTS[0];
-            targetCtx.save();
-            targetCtx.translate(startWp.x, startWp.y);
-            const squareSize = 20;
-            const cols = 3;
-            const rows = Math.floor(ROAD_WIDTH / squareSize);
-            for (let r = 0; r < rows; r++) {
-                for (let c = 0; c < cols; c++) {
-                    targetCtx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#0f172a';
-                    targetCtx.fillRect(
-                        -cols * squareSize / 2 + c * squareSize,
-                        -ROAD_WIDTH / 2 + r * squareSize,
-                        squareSize,
-                        squareSize
-                    );
-                }
-            }
-            targetCtx.restore();
-            targetCtx.restore();
+            ctx.restore();
         }
 
         function drawMissilesAndExplosions() {
             const now = Date.now();
-            activeMissiles.forEach(m => {
-                if (processedMissileHits.has(m.id)) return;
-                const elapsedFrames = (now - m.createdAt) / (1000 / 60);
-                if (elapsedFrames > 140) return;
-                const mx = m.startX + Math.cos(m.angle) * (m.speed * elapsedFrames);
-                const my = m.startY + Math.sin(m.angle) * (m.speed * elapsedFrames);
+            for (const m of activeMissiles) {
+                const ageFrames = (now - (m.createdAt || now)) / 16.67;
+                if (ageFrames > 140) continue;
+
+                const mx = m.x + Math.cos(m.angle) * m.speed * ageFrames;
+                const my = m.y + Math.sin(m.angle) * m.speed * ageFrames;
 
                 ctx.save();
                 ctx.translate(mx, my);
                 ctx.rotate(m.angle);
 
+                // להבת טיל
                 ctx.fillStyle = '#f97316';
                 ctx.beginPath();
-                ctx.moveTo(-14, -5);
-                ctx.lineTo(-28 - Math.random() * 8, 0);
-                ctx.lineTo(-14, 5);
-                ctx.closePath();
+                ctx.arc(-14, 0, 7, 0, Math.PI * 2);
                 ctx.fill();
 
+                // גוף הטיל
                 ctx.fillStyle = '#f8fafc';
                 ctx.beginPath();
-                ctx.roundRect(-14, -5, 26, 10, 4);
+                ctx.roundRect(-10, -4, 22, 8, 4);
                 ctx.fill();
 
                 ctx.fillStyle = '#ef4444';
                 ctx.beginPath();
-                ctx.moveTo(12, -5);
-                ctx.lineTo(22, 0);
-                ctx.lineTo(12, 5);
+                ctx.moveTo(12, -4);
+                ctx.lineTo(19, 0);
+                ctx.lineTo(12, 4);
                 ctx.closePath();
                 ctx.fill();
 
                 ctx.restore();
-            });
+            }
 
-            explosions.forEach(ex => {
-                const progress = 1 - (ex.life / ex.maxLife);
-                const radius = 15 + progress * 55;
+            for (const ex of explosions) {
+                const progress = 1 - ex.life / ex.maxLife;
                 ctx.save();
                 ctx.globalAlpha = 1 - progress;
-                ctx.fillStyle = '#f97316';
+                ctx.strokeStyle = '#38bdf8';
+                ctx.lineWidth = 6;
                 ctx.beginPath();
-                ctx.arc(ex.x, ex.y, radius, 0, Math.PI * 2);
-                ctx.fill();
-
-                ctx.fillStyle = '#fef08a';
-                ctx.beginPath();
-                ctx.arc(ex.x, ex.y, radius * 0.55, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.restore();
-            });
-        }
-
-        function drawCar(x, y, angle, colorHex, colorDark, name, vehicleType = 'sport', isSlowed = false) {
-            ctx.save();
-            ctx.translate(x, y);
-
-            ctx.fillStyle = isSlowed ? 'rgba(14, 165, 233, 0.9)' : 'rgba(15, 23, 42, 0.85)';
-            ctx.beginPath();
-            ctx.roundRect(-48, -50, 96, 22, 11);
-            ctx.fill();
-
-            ctx.fillStyle = '#ffffff';
-            ctx.font = 'bold 13px Rubik, sans-serif';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText(isSlowed ? `❄️ ${name || 'נהג'}` : (name || 'נהג'), 0, -39);
-
-            ctx.rotate(angle);
-
-            if (isSlowed) {
-                ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
-                ctx.lineWidth = 4;
-                ctx.setLineDash([8, 6]);
-                ctx.beginPath();
-                ctx.arc(0, 0, 36, 0, Math.PI * 2);
+                ctx.arc(ex.x, ex.y, 18 + progress * 65, 0, Math.PI * 2);
                 ctx.stroke();
-                ctx.setLineDash([]);
+                ctx.restore();
             }
-
-            if (vehicleType === 'formula') {
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
-                ctx.beginPath();
-                ctx.roundRect(-26, -15, 56, 32, 8);
-                ctx.fill();
-
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(-20, -21, 14, 6);
-                ctx.fillRect(-20, 15, 14, 6);
-                ctx.fillRect(10, -20, 13, 5);
-                ctx.fillRect(10, 15, 13, 5);
-
-                ctx.fillStyle = colorDark;
-                ctx.fillRect(22, -17, 6, 34);
-
-                ctx.fillStyle = colorHex;
-                ctx.beginPath();
-                ctx.moveTo(-24, -13);
-                ctx.lineTo(6, -12);
-                ctx.lineTo(26, -4);
-                ctx.lineTo(26, 4);
-                ctx.lineTo(6, 12);
-                ctx.lineTo(-24, 13);
-                ctx.closePath();
-                ctx.fill();
-
-                ctx.fillStyle = '#ffffff';
-                ctx.beginPath();
-                ctx.arc(-2, 0, 6, 0, Math.PI * 2);
-                ctx.fill();
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(0, -4, 4, 8);
-
-                ctx.fillStyle = colorDark;
-                ctx.fillRect(-28, -16, 6, 32);
-
-            } else if (vehicleType === 'suv') {
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.3)';
-                ctx.beginPath();
-                ctx.roundRect(-25, -17, 54, 36, 8);
-                ctx.fill();
-
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(-20, -21, 15, 6);
-                ctx.fillRect(-20, 15, 15, 6);
-                ctx.fillRect(9, -21, 15, 6);
-                ctx.fillRect(9, 15, 15, 6);
-
-                ctx.fillStyle = colorHex;
-                ctx.beginPath();
-                ctx.roundRect(-25, -17, 52, 34, 7);
-                ctx.fill();
-
-                ctx.fillStyle = colorDark;
-                ctx.beginPath();
-                ctx.roundRect(-18, -13, 28, 26, 4);
-                ctx.fill();
-
-                ctx.fillStyle = '#38bdf8';
-                ctx.beginPath();
-                ctx.roundRect(11, -12, 8, 24, 3);
-                ctx.fill();
-
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(-29, -8, 4, 16);
-
-                ctx.fillStyle = '#fef08a';
-                ctx.fillRect(24, -14, 3, 7);
-                ctx.fillRect(24, 7, 3, 7);
-
-            } else {
-                ctx.fillStyle = 'rgba(0, 0, 0, 0.28)';
-                ctx.beginPath();
-                ctx.roundRect(-24, -14, 52, 32, 10);
-                ctx.fill();
-
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(-18, -19, 12, 5);
-                ctx.fillRect(-18, 14, 12, 5);
-                ctx.fillRect(10, -19, 12, 5);
-                ctx.fillRect(10, 14, 12, 5);
-
-                ctx.fillStyle = colorHex;
-                ctx.beginPath();
-                ctx.roundRect(-25, -15, 50, 30, 9);
-                ctx.fill();
-
-                ctx.fillStyle = 'rgba(255, 255, 255, 0.85)';
-                ctx.fillRect(-22, -3, 44, 6);
-
-                ctx.fillStyle = '#1e293b';
-                ctx.beginPath();
-                ctx.roundRect(-6, -11, 20, 22, 5);
-                ctx.fill();
-
-                ctx.fillStyle = '#38bdf8';
-                ctx.beginPath();
-                ctx.roundRect(4, -9, 8, 18, 3);
-                ctx.fill();
-
-                ctx.fillStyle = colorDark;
-                ctx.fillRect(-27, -15, 5, 30);
-
-                ctx.fillStyle = '#fef08a';
-                ctx.fillRect(22, -12, 3, 6);
-                ctx.fillRect(22, 6, 3, 6);
-            }
-
-            ctx.restore();
         }
 
-        function drawTreesOn(targetCtx) {
-            for (const t of SCENERY_TREES) {
-                targetCtx.fillStyle = 'rgba(0, 0, 0, 0.15)';
-                targetCtx.beginPath();
-                targetCtx.arc(t.x + 8, t.y + 8, t.r, 0, Math.PI * 2);
-                targetCtx.fill();
+        function drawMinimap() {
+            if (!minimapCtx) return;
+            const mw = minimapCanvas.width;
+            const mh = minimapCanvas.height;
+            const scaleX = mw / WORLD_WIDTH;
+            const scaleY = mh / WORLD_HEIGHT;
 
-                targetCtx.fillStyle = '#16a34a';
-                targetCtx.beginPath();
-                targetCtx.arc(t.x, t.y, t.r, 0, Math.PI * 2);
-                targetCtx.fill();
+            minimapCtx.clearRect(0, 0, mw, mh);
 
-                targetCtx.fillStyle = '#22c55e';
-                targetCtx.beginPath();
-                targetCtx.arc(t.x - 6, t.y - 6, t.r * 0.65, 0, Math.PI * 2);
-                targetCtx.fill();
-            }
+            minimapCtx.strokeStyle = '#334155';
+            minimapCtx.lineWidth = 8;
+            minimapCtx.beginPath();
+            minimapCtx.ellipse(OVAL_CX * scaleX, OVAL_CY * scaleY, OVAL_RX * scaleX, OVAL_RY * scaleY, 0, 0, Math.PI * 2);
+            minimapCtx.stroke();
+
+            Object.values(roomPlayers).forEach(p => {
+                if (p.uid === currentUser.uid) return;
+                minimapCtx.fillStyle = p.colorHex || '#94a3b8';
+                minimapCtx.beginPath();
+                minimapCtx.arc(p.x * scaleX, p.y * scaleY, 3.5, 0, Math.PI * 2);
+                minimapCtx.fill();
+            });
+
+            minimapCtx.fillStyle = '#38bdf8';
+            minimapCtx.beginPath();
+            minimapCtx.arc(localCar.x * scaleX, localCar.y * scaleY, 4.5, 0, Math.PI * 2);
+            minimapCtx.fill();
         }
 
         function updateHUD() {
             const allList = Object.values(roomPlayers).map(p => {
                 if (p.uid === currentUser.uid) {
-                    return { ...p, lap: localCar.lap, progress: localCar.progress, finished: localCar.finished, finishTime: localCar.finishTime };
+                    return {
+                        ...p,
+                        lap: localCar.lap,
+                        checkpoint: localCar.checkpoint,
+                        finished: localCar.finished,
+                        finishTime: localCar.finishTime
+                    };
                 }
                 return p;
             });
 
-            if (allList.length === 0) {
-                allList.push({ uid: currentUser.uid, name: playerName, colorHex: selectedColor.hex, lap: localCar.lap, progress: localCar.progress });
-            }
-
             allList.sort((a, b) => {
-                if (a.finished && b.finished) return a.finishTime - b.finishTime;
+                if (a.finished && b.finished) return (a.finishTime || 0) - (b.finishTime || 0);
                 if (a.finished) return -1;
                 if (b.finished) return 1;
-                return (b.progress || 0) - (a.progress || 0);
+                if ((b.lap || 1) !== (a.lap || 1)) return (b.lap || 1) - (a.lap || 1);
+                return (b.checkpoint || 0) - (a.checkpoint || 0);
             });
 
-            const myRank = allList.findIndex(p => p.uid === currentUser.uid) + 1;
-            const sig = `${localCar.lap}|${myRank}|${allList.map(p => `${p.uid}:${p.lap}:${p.finished}`).join(',')}`;
+            const myRank = Math.max(1, allList.findIndex(p => p.uid === currentUser.uid) + 1);
+            const sig = `${localCar.lap}|${myRank}|${allList.length}|` + allList.slice(0, 4).map(p => `${p.uid}:${p.lap}:${p.finished}`).join(',');
+
             if (sig === lastHudSignature) return;
             lastHudSignature = sig;
 
             document.getElementById('hudLap').textContent = localCar.lap;
             document.getElementById('hudPosition').textContent = `${myRank}/${allList.length}`;
 
-            const lbEl = document.getElementById('hudLeaderboard');
-            lbEl.innerHTML = allList.slice(0, 4).map((p, idx) => `
+            const el = document.getElementById('hudLeaderboard');
+            el.innerHTML = allList.slice(0, 4).map((p, idx) => `
                 <div class="flex items-center justify-between text-xs font-bold ${p.uid === currentUser.uid ? 'text-cyan-400' : 'text-slate-200'}">
                     <div class="flex items-center gap-1.5 truncate max-w-[115px]">
                         <span class="text-slate-500">${idx + 1}.</span>
@@ -1535,9 +1583,13 @@
             `).join('');
         }
 
-        function gameLoop() {
+        function gameLoop(now = performance.now()) {
             if (!isRacing) return;
-            updatePhysics();
+            const rawDt = (now - lastFrameTime) / (1000 / 60);
+            lastFrameTime = now;
+            const dt = Math.min(Math.max(rawDt, 0.5), 2.5);
+
+            updatePhysics(dt);
             syncLocalCarToServer();
             drawGame();
             animationFrameId = requestAnimationFrame(gameLoop);
@@ -1547,62 +1599,43 @@
         // 7. מסך סיום ופודיום מנצחים
         // ==========================================
         function showPodiumScreen() {
-            isRacing = false;
-            showScreen('screenPodium');
-
-            const players = Object.values(roomPlayers).map(p => {
-                if (p.uid === currentUser.uid) {
-                    return { ...p, progress: localCar.progress, finished: localCar.finished, finishTime: localCar.finishTime || (Date.now() - raceStartTime) };
-                }
-                return p;
-            });
-
-            if (players.length === 0) {
-                players.push({ uid: currentUser.uid, name: playerName, colorHex: selectedColor.hex, finishTime: localCar.finishTime || 12340 });
-            }
-
-            players.sort((a, b) => {
-                if (a.finished && b.finished) return a.finishTime - b.finishTime;
+            const sorted = Object.values(roomPlayers).sort((a, b) => {
+                if (a.finished && b.finished) return (a.finishTime || 0) - (b.finishTime || 0);
                 if (a.finished) return -1;
                 if (b.finished) return 1;
-                return (b.progress || 0) - (a.progress || 0);
+                return (b.lap || 1) - (a.lap || 1);
             });
-
-            const podiumOrder = [
-                { player: players[1], rank: 2, height: 'h-24', bg: 'bg-slate-300', medal: '🥈' },
-                { player: players[0], rank: 1, height: 'h-32', bg: 'bg-amber-400', medal: '🥇' },
-                { player: players[2], rank: 3, height: 'h-20', bg: 'bg-amber-600/80', medal: '🥉' }
-            ];
 
             const podiumEl = document.getElementById('podiumVisual');
-            podiumEl.innerHTML = '';
+            const order = [1, 0, 2];
+            const heights = ['h-28', 'h-36', 'h-20'];
+            const medals = ['🥈', '🥇', '🥉'];
 
-            podiumOrder.forEach(slot => {
-                if (!slot.player) return;
-                const col = document.createElement('div');
-                col.className = 'flex flex-col items-center w-24 sm:w-28';
-                col.innerHTML = `
-                    <div class="text-2xl mb-1">${slot.medal}</div>
-                    <div class="font-black text-white text-sm truncate w-full mb-1">${escapeHtml(slot.player.name)}</div>
-                    <div class="w-10 h-6 rounded-lg mb-1 shadow flex items-center justify-center text-xs" style="background:${slot.player.colorHex}">🏎️</div>
-                    <div class="w-full ${slot.height} ${slot.bg} rounded-t-2xl flex items-center justify-center font-black text-2xl text-slate-950 shadow-inner">
-                        ${slot.rank}
+            podiumEl.innerHTML = order.map((rankIdx, visualIdx) => {
+                const p = sorted[rankIdx];
+                if (!p) return '';
+                return `
+                    <div class="flex flex-col items-center w-24 sm:w-28">
+                        <div class="text-2xl mb-1">${medals[visualIdx]}</div>
+                        <div class="font-black text-white text-xs sm:text-sm truncate w-full mb-1">${escapeHtml(p.name)}</div>
+                        <div class="w-full ${heights[visualIdx]} rounded-t-2xl flex items-center justify-center font-black text-2xl text-slate-950 shadow-lg" style="background:${p.colorHex}">
+                            ${rankIdx + 1}
+                        </div>
                     </div>
                 `;
-                podiumEl.appendChild(col);
-            });
+            }).join('');
 
             const listEl = document.getElementById('fullResultsList');
-            listEl.innerHTML = players.map((p, idx) => {
-                const sec = p.finishTime ? (p.finishTime / 1000).toFixed(1) + ' שנ\'' : 'בדרך...';
+            listEl.innerHTML = sorted.map((p, idx) => {
+                const sec = p.finishTime ? (p.finishTime / 1000).toFixed(1) + ' שנ\'' : 'במסלול';
                 return `
-                    <div class="flex items-center justify-between bg-slate-800/80 px-4 py-2.5 rounded-2xl border border-slate-700">
-                        <div class="flex items-center gap-3">
-                            <span class="font-black text-slate-400 w-5">#${idx + 1}</span>
-                            <span class="w-4 h-4 rounded-full" style="background:${p.colorHex}"></span>
-                            <span class="font-bold text-white">${escapeHtml(p.name)}</span>
+                    <div class="flex items-center justify-between bg-slate-800 px-4 py-2 rounded-xl border border-slate-700 text-sm">
+                        <div class="flex items-center gap-2 font-bold text-white">
+                            <span class="text-amber-400">#${idx + 1}</span>
+                            <span class="w-3 h-3 rounded-full" style="background:${p.colorHex}"></span>
+                            <span>${escapeHtml(p.name)}</span>
                         </div>
-                        <span class="text-xs font-bold text-cyan-300 bg-slate-900 px-2.5 py-1 rounded-lg border border-slate-700">${sec}</span>
+                        <span class="text-slate-400 font-mono text-xs">${sec}</span>
                     </div>
                 `;
             }).join('');
@@ -1614,27 +1647,29 @@
                 document.getElementById('btnPlayAgain').classList.add('hidden');
                 document.getElementById('guestPodiumWait').classList.remove('hidden');
             }
+
+            switchScreen('screenPodium');
         }
 
-        async function playAgain() {
+        async function resetToLobby() {
             if (!isHost) return;
-            if (!isOfflineFallback && currentRoomCode) {
-                await updateDoc(getRoomDocRef(currentRoomCode), {
-                    status: 'lobby'
-                });
-            } else {
-                showScreen('screenLobby');
+            if (isOfflineFallback) {
+                switchScreen('screenLobby');
+                return;
             }
+            try {
+                await updateDoc(getRoomDocRef(currentRoomCode), { status: 'lobby' });
+            } catch (e) {}
         }
 
         // ==========================================
-        // 8. אירועי מקלדת ומגע (Controls)
+        // 8. קלט מקלדת, מגע ואירועי כפתורים
         // ==========================================
         window.addEventListener('keydown', (e) => {
-            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') inputState.up = true;
-            if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') inputState.down = true;
-            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') inputState.left = true;
-            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') inputState.right = true;
+            if (e.code === 'ArrowUp' || e.code === 'KeyW') inputState.up = true;
+            if (e.code === 'ArrowDown' || e.code === 'KeyS') inputState.down = true;
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') inputState.left = true;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') inputState.right = true;
             if (e.code === 'Space') {
                 if (isRacing) e.preventDefault();
                 fireMissile();
@@ -1642,77 +1677,56 @@
         });
 
         window.addEventListener('keyup', (e) => {
-            if (e.key === 'ArrowUp' || e.key === 'w' || e.key === 'W') inputState.up = false;
-            if (e.key === 'ArrowDown' || e.key === 's' || e.key === 'S') inputState.down = false;
-            if (e.key === 'ArrowLeft' || e.key === 'a' || e.key === 'A') inputState.left = false;
-            if (e.key === 'ArrowRight' || e.key === 'd' || e.key === 'D') inputState.right = false;
+            if (e.code === 'ArrowUp' || e.code === 'KeyW') inputState.up = false;
+            if (e.code === 'ArrowDown' || e.code === 'KeyS') inputState.down = false;
+            if (e.code === 'ArrowLeft' || e.code === 'KeyA') inputState.left = false;
+            if (e.code === 'ArrowRight' || e.code === 'KeyD') inputState.right = false;
         });
 
         function bindTouchButton(btnId, keyName) {
             const btn = document.getElementById(btnId);
-            const press = (e) => {
-                e.preventDefault();
-                inputState[keyName] = true;
-                btn.classList.add('active');
-            };
-            const release = (e) => {
-                e.preventDefault();
-                inputState[keyName] = false;
-                btn.classList.remove('active');
-            };
-
-            btn.addEventListener('touchstart', press, { passive: false });
-            btn.addEventListener('touchend', release, { passive: false });
-            btn.addEventListener('touchcancel', release, { passive: false });
-            btn.addEventListener('mousedown', press);
-            btn.addEventListener('mouseup', release);
-            btn.addEventListener('mouseleave', release);
+            if (!btn) return;
+            const start = (e) => { e.preventDefault(); inputState[keyName] = true; btn.classList.add('active'); };
+            const end = (e) => { e.preventDefault(); inputState[keyName] = false; btn.classList.remove('active'); };
+            btn.addEventListener('touchstart', start, { passive: false });
+            btn.addEventListener('touchend', end, { passive: false });
+            btn.addEventListener('touchcancel', end, { passive: false });
+            btn.addEventListener('mousedown', start);
+            btn.addEventListener('mouseup', end);
+            btn.addEventListener('mouseleave', end);
         }
 
-        function escapeHtml(str) {
-            if (!str) return '';
-            return str.replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        bindTouchButton('btnTouchLeft', 'left');
+        bindTouchButton('btnTouchRight', 'right');
+        bindTouchButton('btnTouchGas', 'up');
+        bindTouchButton('btnTouchBrake', 'down');
+
+        const fireBtn = document.getElementById('btnTouchFire');
+        if (fireBtn) {
+            const triggerFire = (e) => { e.preventDefault(); fireBtn.classList.add('active'); fireMissile(); };
+            const endFire = (e) => { e.preventDefault(); fireBtn.classList.remove('active'); };
+            fireBtn.addEventListener('touchstart', triggerFire, { passive: false });
+            fireBtn.addEventListener('touchend', endFire, { passive: false });
+            fireBtn.addEventListener('mousedown', triggerFire);
+            fireBtn.addEventListener('mouseup', endFire);
         }
 
-        document.getElementById('copyCodeBox').addEventListener('click', () => {
+        document.getElementById('btnCreateRoom').onclick = createRoom;
+        document.getElementById('btnJoinRoom').onclick = joinRoom;
+        document.getElementById('btnStartRace').onclick = triggerStartRace;
+        document.getElementById('btnLeaveLobby').onclick = leaveRoom;
+        document.getElementById('btnQuitGame').onclick = leaveRoom;
+        document.getElementById('btnPlayAgain').onclick = resetToLobby;
+        document.getElementById('btnPodiumExit').onclick = leaveRoom;
+
+        document.getElementById('copyCodeBox').onclick = () => {
             if (!currentRoomCode) return;
-            const tempInput = document.createElement('input');
-            tempInput.value = currentRoomCode;
-            document.body.appendChild(tempInput);
-            tempInput.select();
-            document.execCommand('copy');
-            document.body.removeChild(tempInput);
+            navigator.clipboard?.writeText(currentRoomCode);
             showToast(`קוד החדר ${currentRoomCode} הועתק!`, '📋');
-        });
+        };
 
-        document.getElementById('btnCreateRoom').addEventListener('click', createRoom);
-        document.getElementById('btnJoinRoom').addEventListener('click', joinRoom);
-        document.getElementById('btnStartRace').addEventListener('click', triggerStartRace);
-        document.getElementById('btnLeaveLobby').addEventListener('click', leaveRoom);
-        document.getElementById('btnQuitGame').addEventListener('click', leaveRoom);
-        document.getElementById('btnPlayAgain').addEventListener('click', playAgain);
-        document.getElementById('btnPodiumExit').addEventListener('click', leaveRoom);
-
-        window.addEventListener('load', () => {
-            setupVehiclePicker();
-            setupColorPicker();
-            bindTouchButton('btnTouchLeft', 'left');
-            bindTouchButton('btnTouchRight', 'right');
-            bindTouchButton('btnTouchBrake', 'down');
-            bindTouchButton('btnTouchGas', 'up');
-
-            const fireBtn = document.getElementById('btnTouchFire');
-            const handleFire = (e) => {
-                e.preventDefault();
-                fireBtn.classList.add('active');
-                fireMissile();
-                setTimeout(() => fireBtn.classList.remove('active'), 150);
-            };
-            fireBtn.addEventListener('touchstart', handleFire, { passive: false });
-            fireBtn.addEventListener('mousedown', handleFire);
-
-            initFirebase();
-        });
+        setupVehicleAndColorPickers();
+        initFirebase();
     </script>
 </body>
 </html>
