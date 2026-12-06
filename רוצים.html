@@ -694,11 +694,15 @@
             };
         }
 
+        const INV_RX_SQ = 1 / (OVAL_RX * OVAL_RX);
+        const INV_RY_SQ = 1 / (OVAL_RY * OVAL_RY);
+        const AVG_RADIUS = (OVAL_RX + OVAL_RY) * 0.5;
+
         function isOnRoad(px, py) {
             const dx = px - OVAL_CX;
             const dy = py - OVAL_CY;
-            const norm = Math.sqrt((dx * dx) / (OVAL_RX * OVAL_RX) + (dy * dy) / (OVAL_RY * OVAL_RY));
-            const approxDist = Math.abs(norm - 1) * ((OVAL_RX + OVAL_RY) * 0.5);
+            const norm = Math.sqrt(dx * dx * INV_RX_SQ + dy * dy * INV_RY_SQ);
+            const approxDist = Math.abs(norm - 1) * AVG_RADIUS;
             return approxDist <= ROAD_HALF + 14;
         }
 
@@ -724,14 +728,16 @@
         };
 
         const canvas = document.getElementById('gameCanvas');
-        const ctx = canvas.getContext('2d', { alpha: false, desynchronized: true });
+        const ctx = canvas.getContext('2d', { alpha: false });
         const minimapCanvas = document.getElementById('minimapCanvas');
         const minimapCtx = minimapCanvas ? minimapCanvas.getContext('2d') : null;
+        let lastMinimapTime = 0;
 
         function startRaceSequence() {
             isRacing = true;
             canDrive = false;
             processedMissileHits.clear();
+            activeMissiles = [];
             explosions = [];
             particles = [];
             remoteCarsVisual = {};
@@ -955,11 +961,13 @@
             if (localCar.finished) return;
 
             let closestIdx = 0;
-            let minDist = Infinity;
+            let minDistSq = Infinity;
             for (let i = 0; i < TRACK_POINTS.length; i++) {
-                const d = Math.hypot(localCar.x - TRACK_POINTS[i].x, localCar.y - TRACK_POINTS[i].y);
-                if (d < minDist) {
-                    minDist = d;
+                const dx = localCar.x - TRACK_POINTS[i].x;
+                const dy = localCar.y - TRACK_POINTS[i].y;
+                const dSq = dx * dx + dy * dy;
+                if (dSq < minDistSq) {
+                    minDistSq = dSq;
                     closestIdx = i;
                 }
             }
@@ -1042,127 +1050,22 @@
         }
 
         // ==========================================
-        // 6. רינדור גרפי מהיר (אריחי אצטדיון, רכבים, מכ"ם ו-HUD)
+        // 6. רינדור גרפי מהיר (ציור וקטורי ישיר וקליל ב-60 FPS)
         // ==========================================
-        const TILE_SIZE = 1100;
-        const WORLD_TILES_COLS = Math.ceil(WORLD_WIDTH / TILE_SIZE);
-        const WORLD_TILES_ROWS = Math.ceil(WORLD_HEIGHT / TILE_SIZE);
-        let worldTiles = null;
+        let grassPattern = null;
 
-        function buildWorldTilesCache() {
-            if (worldTiles) return;
-            worldTiles = [];
-            for (let r = 0; r < WORLD_TILES_ROWS; r++) {
-                const rowArr = [];
-                for (let c = 0; c < WORLD_TILES_COLS; c++) {
-                    const tile = document.createElement('canvas');
-                    tile.width = TILE_SIZE;
-                    tile.height = TILE_SIZE;
-                    const tctx = tile.getContext('2d', { alpha: false });
-                    const ox = c * TILE_SIZE;
-                    const oy = r * TILE_SIZE;
-
-                    tctx.save();
-                    tctx.translate(-ox, -oy);
-
-                    // רקע דשא אמרלד רענן ומואר עם פסי כיסוח
-                    tctx.fillStyle = '#15803d';
-                    tctx.fillRect(0, 0, WORLD_WIDTH, WORLD_HEIGHT);
-
-                    const stripeW = 140;
-                    for (let x = 0; x < WORLD_WIDTH; x += stripeW * 2) {
-                        tctx.fillStyle = '#16a34a';
-                        tctx.fillRect(x, 0, stripeW, WORLD_HEIGHT);
-                    }
-
-                    // טריבונות אוהדים היקפיות בהירות מחוץ לגדר
-                    tctx.fillStyle = '#334155';
-                    tctx.fillRect(0, 0, WORLD_WIDTH, FENCE_MARGIN);
-                    tctx.fillRect(0, WORLD_HEIGHT - FENCE_MARGIN, WORLD_WIDTH, FENCE_MARGIN);
-                    tctx.fillRect(0, 0, FENCE_MARGIN, WORLD_HEIGHT);
-                    tctx.fillRect(WORLD_WIDTH - FENCE_MARGIN, 0, FENCE_MARGIN, WORLD_HEIGHT);
-
-                    // גדר בטיחות אדומה-לבנה
-                    tctx.lineWidth = 14;
-                    tctx.strokeStyle = '#ffffff';
-                    tctx.strokeRect(FENCE_MARGIN, FENCE_MARGIN, WORLD_WIDTH - FENCE_MARGIN * 2, WORLD_HEIGHT - FENCE_MARGIN * 2);
-                    tctx.setLineDash([45, 45]);
-                    tctx.strokeStyle = '#ef4444';
-                    tctx.strokeRect(FENCE_MARGIN, FENCE_MARGIN, WORLD_WIDTH - FENCE_MARGIN * 2, WORLD_HEIGHT - FENCE_MARGIN * 2);
-                    tctx.setLineDash([]);
-
-                    // מתחם VIP מרכזי ולוגו האליפות
-                    tctx.beginPath();
-                    tctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX - ROAD_HALF - 90, OVAL_RY - ROAD_HALF - 90, 0, 0, Math.PI * 2);
-                    tctx.fillStyle = 'rgba(20, 83, 45, 0.45)';
-                    tctx.fill();
-                    tctx.lineWidth = 8;
-                    tctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
-                    tctx.stroke();
-
-                    tctx.beginPath();
-                    tctx.ellipse(OVAL_CX, OVAL_CY, 460, 230, 0, 0, Math.PI * 2);
-                    tctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
-                    tctx.fill();
-                    tctx.lineWidth = 6;
-                    tctx.strokeStyle = '#fbbf24';
-                    tctx.stroke();
-
-                    tctx.fillStyle = '#38bdf8';
-                    tctx.font = '900 54px Rubik, sans-serif';
-                    tctx.textAlign = 'center';
-                    tctx.textBaseline = 'middle';
-                    tctx.fillText('FAMILY GRAND PRIX', OVAL_CX, OVAL_CY - 22);
-                    tctx.fillStyle = '#fbbf24';
-                    tctx.font = '700 30px Rubik, sans-serif';
-                    tctx.fillText('אליפות המשפחה • מסלול אולימפי', OVAL_CX, OVAL_CY + 34);
-
-                    // שולי מסלול (אדום-לבן) ואספלט מודרני חד
-                    tctx.beginPath();
-                    tctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
-                    tctx.lineWidth = ROAD_WIDTH + 34;
-                    tctx.strokeStyle = '#f8fafc';
-                    tctx.stroke();
-
-                    tctx.setLineDash([50, 50]);
-                    tctx.strokeStyle = '#ef4444';
-                    tctx.stroke();
-                    tctx.setLineDash([]);
-
-                    // אספלט הכביש
-                    tctx.beginPath();
-                    tctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
-                    tctx.lineWidth = ROAD_WIDTH;
-                    tctx.strokeStyle = '#1e293b';
-                    tctx.stroke();
-
-                    // קו הפרדה מקווקו במרכז הכביש
-                    tctx.beginPath();
-                    tctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
-                    tctx.lineWidth = 5;
-                    tctx.setLineDash([45, 55]);
-                    tctx.strokeStyle = 'rgba(248, 250, 252, 0.45)';
-                    tctx.stroke();
-                    tctx.setLineDash([]);
-
-                    // קו זינוק / סיום משובץ בתחתית המסלול
-                    const startX = OVAL_CX;
-                    const startTopY = OVAL_CY + OVAL_RY - ROAD_HALF;
-                    const sqSize = 20;
-                    const cols = 3;
-                    const rows = Math.floor(ROAD_WIDTH / sqSize);
-                    for (let sr = 0; sr < rows; sr++) {
-                        for (let sc = 0; sc < cols; sc++) {
-                            tctx.fillStyle = (sr + sc) % 2 === 0 ? '#ffffff' : '#0f172a';
-                            tctx.fillRect(startX - (cols * sqSize) / 2 + sc * sqSize, startTopY + sr * sqSize, sqSize, sqSize);
-                        }
-                    }
-
-                    tctx.restore();
-                    rowArr.push(tile);
-                }
-                worldTiles.push(rowArr);
-            }
+        function createGrassPattern() {
+            if (grassPattern) return grassPattern;
+            const pCanvas = document.createElement('canvas');
+            pCanvas.width = 280;
+            pCanvas.height = 64;
+            const pctx = pCanvas.getContext('2d', { alpha: false });
+            pctx.fillStyle = '#15803d';
+            pctx.fillRect(0, 0, 140, 64);
+            pctx.fillStyle = '#16a34a';
+            pctx.fillRect(140, 0, 140, 64);
+            grassPattern = ctx.createPattern(pCanvas, 'repeat');
+            return grassPattern;
         }
 
         function resizeCanvas() {
@@ -1170,7 +1073,7 @@
             if (!container) return;
             canvas.width = container.clientWidth || window.innerWidth;
             canvas.height = container.clientHeight || window.innerHeight;
-            buildWorldTilesCache();
+            createGrassPattern();
         }
 
         window.addEventListener('resize', () => {
@@ -1299,11 +1202,10 @@
         }
 
         function drawGame() {
-            if (!worldTiles) buildWorldTilesCache();
             const cw = canvas.width;
             const ch = canvas.height;
             const isMobile = cw < 768;
-            const zoom = isMobile ? 0.42 : 0.56;
+            const zoom = isMobile ? 0.44 : 0.58;
 
             const viewW = cw / zoom;
             const viewH = ch / zoom;
@@ -1318,36 +1220,97 @@
                 camY += (Math.random() - 0.5) * screenShake;
             }
 
-            camX = Math.round(camX);
-            camY = Math.round(camY);
-
-            ctx.fillStyle = '#0f172a';
-            ctx.fillRect(0, 0, cw, ch);
-
             ctx.save();
             ctx.scale(zoom, zoom);
             ctx.translate(-camX, -camY);
 
-            // ציור רק האריחים הנראים למצלמה (מהיר במיוחד ב-Chrome)
-            const startCol = Math.max(0, Math.floor(camX / TILE_SIZE));
-            const endCol = Math.min(WORLD_TILES_COLS - 1, Math.floor((camX + viewW) / TILE_SIZE));
-            const startRow = Math.max(0, Math.floor(camY / TILE_SIZE));
-            const endRow = Math.min(WORLD_TILES_ROWS - 1, Math.floor((camY + viewH) / TILE_SIZE));
+            // 1. רקע דשא עם פסי כיסוח (Pattern חומרתי מיידי)
+            ctx.fillStyle = grassPattern || '#16a34a';
+            ctx.fillRect(camX, camY, viewW, viewH);
 
-            for (let r = startRow; r <= endRow; r++) {
-                for (let c = startCol; c <= endCol; c++) {
-                    ctx.drawImage(worldTiles[r][c], c * TILE_SIZE, r * TILE_SIZE);
+            // 2. טריבונות אוהדים היקפיות (רק אם בטווח הראייה)
+            ctx.fillStyle = '#334155';
+            if (camY < FENCE_MARGIN) ctx.fillRect(0, 0, WORLD_WIDTH, FENCE_MARGIN);
+            if (camY + viewH > WORLD_HEIGHT - FENCE_MARGIN) ctx.fillRect(0, WORLD_HEIGHT - FENCE_MARGIN, WORLD_WIDTH, FENCE_MARGIN);
+            if (camX < FENCE_MARGIN) ctx.fillRect(0, 0, FENCE_MARGIN, WORLD_HEIGHT);
+            if (camX + viewW > WORLD_WIDTH - FENCE_MARGIN) ctx.fillRect(WORLD_WIDTH - FENCE_MARGIN, 0, FENCE_MARGIN, WORLD_HEIGHT);
+
+            // 3. גדר בטיחות היקפית
+            ctx.lineWidth = 14;
+            ctx.strokeStyle = '#ef4444';
+            ctx.strokeRect(FENCE_MARGIN, FENCE_MARGIN, WORLD_WIDTH - FENCE_MARGIN * 2, WORLD_HEIGHT - FENCE_MARGIN * 2);
+            ctx.lineWidth = 4;
+            ctx.strokeStyle = '#ffffff';
+            ctx.strokeRect(FENCE_MARGIN, FENCE_MARGIN, WORLD_WIDTH - FENCE_MARGIN * 2, WORLD_HEIGHT - FENCE_MARGIN * 2);
+
+            // 4. מתחם VIP מרכזי ולוגו האליפות
+            ctx.beginPath();
+            ctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX - ROAD_HALF - 90, OVAL_RY - ROAD_HALF - 90, 0, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(20, 83, 45, 0.45)';
+            ctx.fill();
+            ctx.lineWidth = 6;
+            ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.ellipse(OVAL_CX, OVAL_CY, 450, 220, 0, 0, Math.PI * 2);
+            ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+            ctx.fill();
+            ctx.lineWidth = 5;
+            ctx.strokeStyle = '#fbbf24';
+            ctx.stroke();
+
+            ctx.fillStyle = '#38bdf8';
+            ctx.font = '900 50px Rubik, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('FAMILY GRAND PRIX', OVAL_CX, OVAL_CY - 20);
+            ctx.fillStyle = '#fbbf24';
+            ctx.font = '700 28px Rubik, sans-serif';
+            ctx.fillText('אליפות המשפחה • מסלול אולימפי', OVAL_CX, OVAL_CY + 32);
+
+            // 5. שולי מסלול ואספלט הכביש (ציור וקטורי ישיר - ללא תמונות כבדות בזיכרון)
+            ctx.beginPath();
+            ctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            ctx.lineWidth = ROAD_WIDTH + 32;
+            ctx.strokeStyle = '#ef4444';
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            ctx.lineWidth = ROAD_WIDTH + 14;
+            ctx.strokeStyle = '#f8fafc';
+            ctx.stroke();
+
+            ctx.beginPath();
+            ctx.ellipse(OVAL_CX, OVAL_CY, OVAL_RX, OVAL_RY, 0, 0, Math.PI * 2);
+            ctx.lineWidth = ROAD_WIDTH;
+            ctx.strokeStyle = '#1e293b';
+            ctx.stroke();
+
+            // קו זינוק / סיום משובץ בתחתית המסלול
+            const startX = OVAL_CX;
+            const startTopY = OVAL_CY + OVAL_RY - ROAD_HALF;
+            const sqSize = 20;
+            const cols = 3;
+            const rows = Math.floor(ROAD_WIDTH / sqSize);
+            for (let sr = 0; sr < rows; sr++) {
+                for (let sc = 0; sc < cols; sc++) {
+                    ctx.fillStyle = (sr + sc) % 2 === 0 ? '#ffffff' : '#0f172a';
+                    ctx.fillRect(startX - (cols * sqSize) / 2 + sc * sqSize, startTopY + sr * sqSize, sqSize, sqSize);
                 }
             }
 
             // שובלי צמיגים
-            for (const s of localCar.skidMarks) {
+            for (let i = 0; i < localCar.skidMarks.length; i++) {
+                const s = localCar.skidMarks[i];
                 ctx.fillStyle = s.color;
                 ctx.fillRect(s.x - 4, s.y - 4, 8, 8);
             }
 
             // חלקיקים
-            for (const pt of particles) {
+            for (let i = 0; i < particles.length; i++) {
+                const pt = particles[i];
                 ctx.globalAlpha = Math.max(0, pt.alpha);
                 ctx.fillStyle = pt.color;
                 ctx.beginPath();
@@ -1365,12 +1328,12 @@
                     remoteCarsVisual[uid] = { x: p.x, y: p.y, angle: p.angle };
                 } else {
                     const vis = remoteCarsVisual[uid];
-                    vis.x += (p.x - vis.x) * 0.22;
-                    vis.y += (p.y - vis.y) * 0.22;
+                    vis.x += (p.x - vis.x) * 0.25;
+                    vis.y += (p.y - vis.y) * 0.25;
                     let diff = p.angle - vis.angle;
                     while (diff > Math.PI) diff -= Math.PI * 2;
                     while (diff < -Math.PI) diff += Math.PI * 2;
-                    vis.angle += diff * 0.22;
+                    vis.angle += diff * 0.25;
                 }
                 const vis = remoteCarsVisual[uid];
                 const isSlowed = (p.slowedUntil || 0) > now;
@@ -1391,7 +1354,8 @@
             );
 
             // ציור טילים מעופפים
-            for (const m of activeMissiles) {
+            for (let i = 0; i < activeMissiles.length; i++) {
+                const m = activeMissiles[i];
                 const ageFrames = (now - (m.createdAt || now)) / 16.67;
                 if (ageFrames > 140) continue;
                 const mx = m.x + Math.cos(m.angle) * m.speed * ageFrames;
@@ -1401,16 +1365,14 @@
                 ctx.translate(mx, my);
                 ctx.rotate(m.angle);
 
-                // להבת טיל
                 ctx.fillStyle = '#fb923c';
                 ctx.beginPath();
                 ctx.moveTo(-14, 0);
-                ctx.lineTo(-28 - Math.random() * 8, -5);
-                ctx.lineTo(-28 - Math.random() * 8, 5);
+                ctx.lineTo(-28, -5);
+                ctx.lineTo(-28, 5);
                 ctx.closePath();
                 ctx.fill();
 
-                // גוף טיל
                 ctx.fillStyle = '#f8fafc';
                 ctx.fillRect(-12, -4, 22, 8);
                 ctx.fillStyle = '#ef4444';
@@ -1425,7 +1387,8 @@
             }
 
             // ציור פיצוצים
-            for (const ex of explosions) {
+            for (let i = 0; i < explosions.length; i++) {
+                const ex = explosions[i];
                 const progress = 1 - ex.life / ex.maxLife;
                 ctx.beginPath();
                 ctx.arc(ex.x, ex.y, 18 + progress * 48, 0, Math.PI * 2);
@@ -1436,7 +1399,10 @@
 
             ctx.restore();
 
-            drawMinimap();
+            if (now - lastMinimapTime > 65) {
+                lastMinimapTime = now;
+                drawMinimap();
+            }
             updateHUD();
         }
 
